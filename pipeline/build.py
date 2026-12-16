@@ -92,6 +92,9 @@ def build_nba():
     days = sorted(fut.game_date.unique())[:7]
     upcoming = [{"d": r.game_date, "t": pd.Timestamp(r.game_date_time).tz_convert("UTC").strftime("%Y-%m-%dT%H:%MZ"), "h": tix[r.home_id], "a": tix[r.away_id],
                  "hr": rest(r.home_id, r.game_date), "ar": rest(r.away_id, r.game_date)} for r in fut[fut.game_date.isin(days)].itertuples()]
+    # further ahead (for the player page's matchups down the line): the next five weeks of each team's games
+    ahead = [[r.game_date, tix[r.home_id], tix[r.away_id]] for r in fut[fut.game_date.isin(sorted(fut.game_date.unique())[:35])].itertuples()
+             if r.home_id in tix and r.away_id in tix]
 
     # team logs
     tb = tb[tb.game_id.isin(gix)].copy()
@@ -171,7 +174,7 @@ def build_nba():
     player_logs = table(pb, pfields)
     asof = max(x["d"] for x in games)
     dump({"league": "nba", "season": "2026–27", "asof": asof, "teams": team_list, "games": games,
-          "players": players, "tl": team_logs, "pl": player_logs, "next": upcoming,
+          "players": players, "tl": team_logs, "pl": player_logs, "next": upcoming, "ahead": ahead,
           "pids": [int(a) for a in pix]}, "nba.json")
     print("NBA", len(games), "games", len(players), "players", len(pb), "player-games; p5:",
           pd.Series([p["p5"] for p in players]).value_counts().to_dict())
@@ -206,6 +209,8 @@ def build_nfl():
                  for r in games.itertuples()]
     fut = season[season.home_score.isna()]
     nxt = fut[fut.week == fut.week.min()] if len(fut) else fut
+    ahead = [[r.gameday, tix[r.home_team], tix[r.away_team]] for r in fut.sort_values(["gameday", "gametime"]).itertuples()
+             if r.home_team in tix and r.away_team in tix]
     from zoneinfo import ZoneInfo
     def utc(day, hm):
         try:
@@ -492,7 +497,7 @@ def build_nfl():
     player_logs = table(ps, pfields, nd)
     asof = games.gameday.max()
     dump({"league": "nfl", "season": "2026", "asof": asof, "week": int(games.week.max()), "teams": team_list,
-          "games": game_list, "players": players, "tl": team_logs, "pl": player_logs, "next": upcoming,
+          "games": game_list, "players": players, "tl": team_logs, "pl": player_logs, "next": upcoming, "ahead": ahead,
           "pids": list(pix)}, "nfl.json")
     print("NFL", len(game_list), "games", len(players), "players", len(ps), "player-games;",
           "slot rows", int((ps.role == "S").sum()), "outside rows", int((ps.role == "O").sum()),

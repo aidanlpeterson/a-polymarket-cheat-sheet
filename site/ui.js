@@ -21,7 +21,7 @@
   function play(el) {
     const delay = (queued++ % 14) * 45; clearTimeout(qTimer); qTimer = setTimeout(() => (queued = 0), 400);
     setTimeout(() => {
-      if (el.classList.contains('gbar')) { el.classList.remove('pre'); return; }
+      if (el.classList.contains('gbar') || el.classList.contains('dbar')) { el.classList.remove('pre'); return; }
       const to = +el.dataset.count, t0 = performance.now(), dur = 650;
       el.style.opacity = 1;
       const step = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(to * e) + '%'; if (k < 1) requestAnimationFrame(step); };
@@ -40,9 +40,9 @@
   addEventListener('scroll', schedule, { passive: true }); addEventListener('resize', schedule);
   function animateIn(root) {
     if (RM.matches) return;
-    root.querySelectorAll('[data-count]:not([data-anim]), .gbar:not([data-anim])').forEach(el => {
+    root.querySelectorAll('[data-count]:not([data-anim]), .gbar:not([data-anim]), .dbar:not([data-anim])').forEach(el => {
       el.dataset.anim = '1';
-      if (el.classList.contains('gbar')) el.classList.add('pre'); else { el.style.opacity = 0; el.textContent = '0%'; }
+      if (el.classList.contains('gbar') || el.classList.contains('dbar')) el.classList.add('pre'); else { el.style.opacity = 0; el.textContent = '0%'; }
       pending.add(el);
     });
     schedule();
@@ -467,13 +467,15 @@
     const spRows = splits.map(([lab, o]) => { const rr = PB.applySplit(L, rows, Object.assign({ win: 'season', venue: 'all', rest: 'any' }, o)); const n = rr.length; const r = { split: lab, g: n }; spIds.forEach(f => { r[f] = n ? rr.reduce((a, x) => a + (x[f] || 0), 0) / n : null; r['_' + f] = r[f] == null ? '–' : r[f].toFixed(1); }); return r; });
     const logIds = spIds.slice(0, L.lg === 'nba' ? 10 : 8);
     const logRows = rows.slice().reverse().map(r => { const g = L.games[r.g]; const o = { dn: r.dn, _dn: fmtDate(g.d), opp: L.teams[r.o].a, _opp: (r.h ? 'vs ' : 'at ') + teamLink(L, r.o, L.teams[r.o].a) }; logIds.forEach(f => { o[f] = r[f] || 0; o['_' + f] = String(Math.round((r[f] || 0) * 10) / 10); }); return o; });
-    view.innerHTML = '<section><p class="crumb">' + teamLink(L, p.t) + '</p><h1 class="mast s">' + (first ? esc(first) + '<br>' : '') + esc(last) + '</h1>' +
+    view.innerHTML = '<section><p class="crumb">Player profile · ' + teamLink(L, p.t) + '</p><h1 class="mast s">' + (first ? esc(first) + '<br>' : '') + esc(last) + '</h1>' +
       '<p class="lede">' + esc([posOf(L, pi), p.j ? '#' + p.j : '', ht, p.wt ? p.wt + ' lb' : '', p.exp ? p.exp + (p.exp === 1 ? ' year' : ' years') + ' in the league' : ''].filter(Boolean).join(', ')) + '. ' + rows.length + ' games this season.</p></section>' +
       '<section id="projsec" class="inv">' + (next ? '<p class="loading histmsg">Loading career game logs</p>' : '<h2>Next game</h2><p class="lede">No upcoming game on the schedule file.</p>') + '</section>' +
+      '<section id="musec"></section><section id="ahead" class="inv"></section>' +
       '<section><h2>Splits</h2>' + table('psp', [{ k: 'split', l: 'Split', ns: 1 }, { k: 'g', l: 'Games', n: 1 }].concat(spIds.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), spRows) + '</section>' +
       '<section id="impact"></section>' +
       '<section class="inv"><h2>Game log</h2>' + table('plog', [{ k: 'dn', l: 'Date' }, { k: 'opp', l: 'Opponent' }].concat(logIds.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), logRows) + '</section>';
     renderImpact(L, pi);
+    renderPlayerMatchup(L, pi, next ? next[0] : null);
     if (!next) return;
     const H = await loadHist(L.lg);
     if (!location.hash.endsWith('player-' + L.pids[pi])) return;
@@ -501,7 +503,7 @@
     const sel = S.selStat[pi] && ids.includes(S.selStat[pi]) ? S.selStat[pi] : ids[0];
     const st = o.gate.st;
     const playDet = st && st.st !== 'cleared' ? '<span>' + esc(PB.STATUS[st.st] + (st.inj ? ', ' + st.inj.toLowerCase() : '') + '. ' + st.note) + '</span><span>Rate measured on ten seasons of NFL injury reports' + (L.lg === 'nba' ? ', used as the NBA estimate' : '') + '</span>' : '<span>Not on the injury report</span>';
-    const muTag = f => { const m = PB.matchupStats(L).includes(f) ? PB.matchupFor(L, pi, g, f) : null; return m && m.flag ? '<span class="mtag ' + (m.flag === 'fav' ? 'fav' : 'unf') + '">' + (m.flag === 'fav' ? 'Favorable' : 'Unfavorable') + '</span>' : ''; };
+    const muTag = f => { const m = PB.matchupStats(L).includes(f) ? PB.matchupFor(L, pi, g, f) : null; return m && m.flag ? '<span class="mtag ' + (m.flag === 'fav' ? 't-g2' : 't-r2') + '">' + (m.flag === 'fav' ? 'Favorable' : 'Unfavorable') + '</span>' : ''; };
     const statRows = o.pr.stats.map(s => '<li' + (s.f === sel ? ' class="sel"' : '') + '><button type="button" class="row" data-pstat="' + s.f + '" aria-pressed="' + (s.f === sel) + '"><span class="lbl">' + esc(L.stat.player.get(s.f).label) + (muTag(s.f) ? ' ' + muTag(s.f) : '') + '</span><span class="num">' + fmt1(s.proj) + '</span></button><div class="det"><span>' + callsText(s) + '</span><span>Reliability <b>' + s.rel.grade + '</b></span></div></li>');
     $('#projsec').innerHTML = '<h2>' + (home ? 'vs ' : 'at ') + esc(opp.n) + ',<br>' + fmtDate(g.d, true) + '</h2>' +
       toc([row('Chance he plays', PC(o.play), playDet)], 'm') + (o.gate.matesNote ? '<p class="small">' + esc(o.gate.matesNote) + '.</p>' : '') +
@@ -656,7 +658,7 @@
       e.st ? '<span><b>' + esc(PB.STATUS[e.st] || e.st) + '</b>, ' + P(e.play) + ' to play</span>' : '',
       opt.market === false ? '' : mktText(L, e), res,
       '<span class="gbar"><i style="--w:' + (Math.min(1, Math.abs(e.boost) / 0.4) * 100).toFixed(1) + '%"></i><em style="left:' + (0.12 / 0.4 * 100).toFixed(1) + '%"></em></span>'].filter(Boolean).join('');
-    const lbl = esc(e.n) + '<small class="tm"> ' + esc(e.tm) + (e.home ? ' vs ' : ' at ') + esc(e.opp) + ' · ' + esc(st) + '</small> <span class="mtag ' + (fav ? 'fav' : 'unf') + '">' + (fav ? 'Favorable' : 'Unfavorable') + '</span>';
+    const lbl = esc(e.n) + '<small class="tm"> ' + esc(e.tm) + (e.home ? ' vs ' : ' at ') + esc(e.opp) + ' · ' + esc(st) + '</small> <span class="mtag ' + (fav ? 't-g2' : 't-r2') + '">' + (fav ? 'Favorable' : 'Unfavorable') + '</span>';
     return row(lbl, (e.boost > 0 ? '+' : '−') + '<span data-count="' + Math.round(Math.abs(e.boost) * 100) + '">' + Math.round(Math.abs(e.boost) * 100) + '%</span>', det, href);
   }
   function mktRow(L, M, e) {
@@ -719,6 +721,83 @@
         R.dnp ? row('Didn’t play', R.dnp + '', '<span>not graded</span>') : ''], 'm') +
         '<h3>Latest graded</h3>' + toc(N.recent.slice(0, 30).map(e => muRow(L, M, e)), 'm')
         : '<p class="lede">Nothing graded yet. Tonight’s flags are graded here once their games are final.</p>') + '</section>' + method;
+  }
+
+  /* ---------- player profile: tonight's matchup and the matchups down the line ---------- */
+  // tier of one matchup: g2/r2 = clears the tested flag line; g1/r1 = a lean (6-12%, defense pointing the same way); n = neutral
+  function muTier(L, m, oppOnly) {
+    if (!m) return null;
+    const mm = L.mm && L.mm[m.f]; if (!mm || !mm.use) return 'n';
+    if (oppOnly) {
+      const o = m.oppPart, M = L.mmMeta || {}, a = M.opp1 || 0.04, b = M.opp2 || 0.08;
+      return mm.fav && o >= b ? 'g2' : mm.fav && o >= a ? 'g1' : mm.unfav && o <= -b ? 'r2' : mm.unfav && o <= -a ? 'r1' : 'n';
+    }
+    if (m.flag === 'fav') return 'g2'; if (m.flag === 'unfav') return 'r2';
+    const om = (L.mmMeta && L.mmMeta.oppMin) || 0.04;   // a lean, like a flag, has to come from the matchup itself
+    if (mm.fav && m.boost >= 0.06 && m.oppPart >= om) return 'g1';
+    if (mm.unfav && m.boost <= -0.06 && m.oppPart <= -om) return 'r1';
+    return 'n';
+  }
+  const TIER_WORD = { g2: 'Favorable', g1: 'Lean favorable', n: 'Neutral', r1: 'Lean unfavorable', r2: 'Unfavorable' };
+  const muLabel = (L, f) => f === 'pra' ? 'Pts + Reb + Ast' : (L.stat.player.get(f) || { label: f }).label;
+  const dbar = v => { const w = Math.min(1, Math.abs(v) / 0.3) * 50; return '<span class="dbar"><i class="' + (v >= 0 ? 'pos' : 'neg') + '" style="--w:' + w.toFixed(1) + '%"></i></span>'; };
+  function oppEvidence(L, f) {
+    const o = L.mm && L.mm[f] && L.mm[f].test && L.mm[f].test.opp; if (!o || !o.neutral || o.neutral.beat == null) return '';
+    const part = (k, w) => o[k] && o[k].beat != null ? w + ' ' + P(o[k].beat) : null;
+    return 'In testing on seasons the model never saw, players beat their own ' + esc(muLabel(L, f)) + ' average ' + [part('fav2', 'in solid green games'), part('fav1', 'light green'), part('neutral', 'blank'), part('unf1', 'light red'), part('unf2', 'solid red')].filter(Boolean).join(', ') + '.';
+  }
+  function renderPlayerMatchup(L, pi, game) {
+    const ms = $('#musec'), ah = $('#ahead'); if (!ms || !ah) return;
+    const p = L.players[pi];
+    if (!L.mm) { ms.remove(); ah.remove(); return; }
+    const used = PB.matchupStats(L), all = PB.matchupStats(L, true);
+    const ORD = ['pts', 'reb', 'ast', 'tpm', 'pra', 'stl', 'blk', 'ryds', 'car', 'recyds', 'rec', 'tgt', 'pyds', 'ptd', 'cmp'];
+    const grpNow = PB.nextGroup(L, pi), grpLab = PB.GROUP_LABEL[grpNow] || 'his position';
+    const nfl = L.lg === 'nfl';
+    const stats = (nfl ? all : used).filter(f => (L.mm[f].grps ? L.mm[f].grps.includes(grpNow) : true)).sort((a, b) => ORD.indexOf(a) - ORD.indexOf(b));
+    const qual = game ? stats.map(f => PB.matchupFor(L, pi, game, f)).filter(Boolean) : [];
+    if (!stats.length || (game && !qual.length && !nfl)) {
+      ms.innerHTML = '<h2>Matchup</h2><p class="lede">Not rated. Matchups are rated for players averaging 20+ minutes with enough volume in a stat (for example 8+ points, 3+ rebounds, 2+ assists), so the numbers mean something.</p>';
+      ah.remove(); return;
+    }
+    // ---- tonight
+    if (game) {
+      const oT = game.h === p.t ? game.a : game.h, opp = L.teams[oT], home = game.h === p.t;
+      const rows = qual.map(m => {
+        const t = muTier(L, m), f = m.f, st = muLabel(L, f).toLowerCase();
+        const det = '<span>' + esc(opp.nick) + ' have let ' + esc(grpLab) + ' produce <b>' + Math.abs((m.O - 1) * 100).toFixed(0) + '% ' + (m.O >= 1 ? 'more' : 'less') + '</b> ' + esc(st) + ' than their own averages: ' + ord(m.rank) + ' most of ' + m.of + ' (' + m.oN + ' games)</span>' +
+          '<span>He averages ' + fmt1(m.B) + ', better than ' + Math.round(m.pct * 100) + '% of ' + esc(grpLab) + (m.top ? ': top third, so matchups move him less' : '') + '</span>' +
+          '<span>Form: last 5 ' + fmt1(m.L5) + '</span>' +
+          (nfl ? '<span>Reference only: NFL matchups didn’t predict anything in testing</span>' : '<span>Expected ' + pct(m.boost) + ' (defense ' + pct(m.oppPart) + ', form ' + pct(m.formPart) + '): about <b>' + fmt1(m.B * (1 + m.boost)) + '</b></span>') +
+          '<span id="mumk-' + f + '"></span>' + dbar(nfl ? m.O - 1 : m.boost);
+        const tag = !nfl && t !== 'n' ? ' <span class="mtag t-' + t + '">' + TIER_WORD[t] + '</span>' : '';
+        return row(esc(muLabel(L, f)) + tag, nfl ? pct(m.O - 1) : (m.boost >= 0 ? '+' : '−') + '<span data-count="' + Math.round(Math.abs(m.boost) * 100) + '">' + Math.round(Math.abs(m.boost) * 100) + '%</span>', det, null, 'mu-' + t);
+      });
+      const favN = qual.filter(m => ['g2', 'g1'].includes(muTier(L, m))).length, unfN = qual.filter(m => ['r2', 'r1'].includes(muTier(L, m))).length;
+      const head = nfl ? 'For reference only. Over 14 seasons, what an NFL defense allowed to a position didn’t predict how players did against it, so nothing here is rated favorable or unfavorable.'
+        : 'How ' + esc(opp.nick) + ' defend ' + esc(grpLab) + ', against what he does well and how he’s playing. ' + (favN || unfN ? favN + ' stat' + (favN === 1 ? '' : 's') + ' lean his way, ' + unfN + ' against him.' : 'Nothing strong either way.');
+      ms.innerHTML = '<h2>Matchup<br>' + (home ? 'vs ' : 'at ') + esc(opp.nick) + '</h2><p class="lede">' + head + '</p>' + (rows.length ? toc(rows, 'm') : '<p class="lede">Not enough of his games to rate.</p>') +
+        (nfl ? '' : '<p class="small">Green: favorable, red: unfavorable. Solid means it clears the ' + Math.round(((L.mmMeta || {}).thresh || 0.12) * 100) + '% flag line, the level that held up in testing on seasons the model never saw. Light means a lean (6–12%), weaker evidence. The bar runs from the center: right is better for him, left is worse. <a href="#nba-matchups">All of this week’s flags</a>.</p>');
+      // Polymarket check for tonight's flags, from the matchup file
+      if (!nfl) loadMatchups().then(M => { if (!M || !M.nba) return; M.nba.flags.filter(e => e.p === String(L.pids[pi]) && e.mkt).forEach(e => { const el = document.getElementById('mumk-' + e.f); if (el) el.outerHTML = mktText(L, e); }); });
+    } else ms.innerHTML = '<h2>Matchup</h2><p class="lede">No upcoming game on the schedule file.</p>';
+    // ---- down the line
+    const games = (L.raw.ahead || []).filter(([d, h, a]) => (h === p.t || a === p.t) && (!game || d >= game.d)).slice(0, nfl ? 8 : 18);
+    if (!games.length) { ah.remove(); return; }
+    const head = nfl ? stats.slice(0, 4) : ['pra'].concat(stats.filter(f => f !== 'pra'));
+    const cells = games.map(([d, h, a]) => { const g = { d, h, a }; return { d, home: h === p.t, opp: h === p.t ? a : h, m: Object.fromEntries(head.map(f => [f, PB.matchupFor(L, pi, g, f)])) }; });
+    const num = v => { const r = Math.round(Math.abs(v) * 100); return r === 0 ? '0' : (v > 0 ? '+' : '−') + r; };
+    const cellHtml = (m, f) => { if (!m) return '<td class="n mx">–</td>'; const t = nfl ? 'n' : muTier(L, m, true), v = nfl ? m.O - 1 : m.oppPart; return '<td class="n mx t-' + t + '" title="' + esc(TIER_WORD[t] || '') + '">' + num(v) + '</td>'; };
+    const overall = c => c.m[head[0]];
+    const strip = '<div class="strip">' + cells.map(c => { const m = overall(c), t = m && !nfl ? muTier(L, m, true) : 'n'; return '<a class="t-' + t + '" href="' + teamHref(L, c.opp) + '" title="' + esc(fmtDate(c.d) + ' ' + (c.home ? 'vs ' : 'at ') + L.teams[c.opp].n + ': ' + (TIER_WORD[t] || '')) + '"><small>' + fmtDate(c.d) + '</small><b>' + (c.home ? '' : '@') + esc(L.teams[c.opp].a) + '</b><small>' + (m ? (nfl ? pct(m.O - 1) : num(m.oppPart) + '%') : '–') + '</small></a>'; }).join('') + '</div>';
+    const tiers = cells.map(c => overall(c) && !nfl ? muTier(L, overall(c), true) : 'n');
+    const cnt = k => tiers.filter(t => k.includes(t)).length;
+    const lede = nfl ? 'His remaining opponents, by what each defense has allowed to ' + esc(grpLab) + ' (' + esc(muLabel(L, head[0]).toLowerCase()) + '). Reference only; not rated.'
+      : 'His next ' + games.length + ' games, rated by what each defense does to ' + esc(grpLab) + ' in ' + esc(muLabel(L, head[0])) + ': <b>' + cnt(['g2']) + ' favorable</b>, ' + cnt(['g1']) + ' leaning favorable, ' + cnt(['r1']) + ' leaning unfavorable, <b>' + cnt(['r2']) + ' unfavorable</b>. Tap a team for how it defends.';
+    ah.innerHTML = '<h2>Down<br>the line</h2><p class="lede">' + lede + '</p>' + strip +
+      '<div class="tw"><table class="mxt"><thead><tr><th>Date</th><th>Opponent</th>' + head.map(f => '<th class="n">' + esc(muLabel(L, f).replace('Pts + Reb + Ast', 'P+R+A').replace('3-pointers made', '3PM')) + '</th>').join('') + '</tr></thead><tbody>' +
+      cells.map(c => '<tr><td>' + fmtDate(c.d) + '</td><td>' + (c.home ? 'vs ' : 'at ') + teamLink(L, c.opp, L.teams[c.opp].a) + '</td>' + head.map(f => cellHtml(c.m[f], f)).join('') + '</tr>').join('') + '</tbody></table></div>' +
+      '<p class="small">' + (nfl ? 'Numbers are how much more (+) or less (−) each defense has allowed to ' + esc(grpLab) + ' than their own averages, in percent.' : 'Each number is what that defense alone is expected to do to him, in percent: how it has treated ' + esc(grpLab) + ', scaled down if he’s among the best at his spot. His current form is left out here because it says little about games weeks away; it is in tonight’s rating above. Solid green or red: 8% or more; light: 4 to 8%; blank: neither, or a direction that didn’t hold up in testing. ' + oppEvidence(L, head[0]) + ' Updated every refresh as defenses and his role change.') + '</p>';
   }
 
   /* ---------- RECORD: predictions against outcomes ---------- */

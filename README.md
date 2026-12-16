@@ -68,3 +68,14 @@ that player and stat (props appear on game day), at Polymarket's most central li
 matchup. Verdicts: priced in, not moved, leans the other way; outlier = not moved or the other way and 6+ points from our matchup
 chance; no verdict on lines priced under 20% or over 80%. Flags update every run, freeze at tip-off, are graded after the game
 (`site/data/ledger/mu-nba-<date>.json`), and the page shows them in `site/data/matchups.json`.
+
+## Player profile: matchup and down the line
+
+Each player page has a **Matchup** section for his next game (every tested stat: what that defense has let his position group
+do against their own averages and its rank, where he stands in his group, his form, the expected change and, when flagged,
+the Polymarket check) and a **Down the line** grid for his team's next five weeks (NBA; the rest of the season in the NFL).
+Tonight's rating includes his form; the grid rates each future opponent on the defense alone (form says little about games
+weeks away). Grid colors: solid green/red at ±8% from the defense, light at ±4–8%; `matchup_fit.py` grades those bands on the
+held-out seasons (P+R+A: players beat their average 62% / 54% / 48% / 41% / 28% from solid green to solid red) and the page
+shows that evidence. Sides that failed the test (unfavorable steals, blocks, all NFL stats) stay uncolored. `build.py` writes
+the five-week schedule as `ahead` in nba.json / nfl.json.

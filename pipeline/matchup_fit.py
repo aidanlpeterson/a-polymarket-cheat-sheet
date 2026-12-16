@@ -22,6 +22,7 @@ SEP = 0.04             # ...and only on a side where, in the test seasons, flagg
 Z = 3.0                # often than neutral ones, at z >= 3 (strict, since ~30 stat/side combinations are tested)
 OPPMIN = 0.04          # a flag is a matchup flag: the opponent part alone must point the same way by at least 4%
 NBA_MINB = {'pts': 8, 'reb': 3, 'ast': 2, 'tpm': 1, 'stl': 0.8, 'blk': 0.8, 'pra': 15}
+OPP1, OPP2 = 0.04, 0.08  # defense-only grades for the schedule ahead: lean at 4%, strong at 8%
 KS = [0, 8, 16, 32, 64, 128, 256, 512]
 
 NBA = {'pts': 'points', 'reb': 'rebounds', 'ast': 'assists', 'tpm': 'three_point_field_goals_made', 'stl': 'steals', 'blk': 'blocks'}
@@ -114,7 +115,10 @@ def summarise(s, boost, opp):
                 'se': round(float(np.sqrt(0.25 / n)), 3)}
     fav = (boost >= THRESH) & (opp >= OPPMIN); unfav = (boost <= -THRESH) & (opp <= -OPPMIN)
     return {'fav': grp(fav), 'neutral': grp(boost.abs() < 0.04), 'unfav': grp(unfav),
-            'form_only_fav': grp((boost >= THRESH) & ~fav), 'form_only_unfav': grp((boost <= -THRESH) & ~unfav)}
+            'form_only_fav': grp((boost >= THRESH) & ~fav), 'form_only_unfav': grp((boost <= -THRESH) & ~unfav),
+            # the defense alone (used for games further ahead, where today's form says little)
+            'opp': {'fav2': grp(opp >= OPP2), 'fav1': grp((opp >= OPP1) & (opp < OPP2)), 'neutral': grp(opp.abs() < OPP1),
+                    'unf1': grp((opp <= -OPP1) & (opp > -OPP2)), 'unf2': grp(opp <= -OPP2)}}
 
 
 def run(lg, df, stats, min_prior, qual_for, n_test):
@@ -143,6 +147,7 @@ def run(lg, df, stats, min_prior, qual_for, n_test):
         res[f] = {'use': bool(use), 'fav': useFav, 'unfav': useUnfav, 'z': [zf, zu], 'k': best['k'], 'bTop': round(float(bAll[0]), 4), 'bRest': round(float(bAll[1]), 4), 'bForm': round(float(bAll[2]), 4),
                   'test': {'seasons': [int(x) for x in testS], 'n': int(len(t)), 'gain': round(gain, 4), **ev},
                   'minPrior': min_prior}
+        o = ev['opp']; print('   opp-only', {k: (v.get('beat'), v['n']) for k, v in o.items()})
         print(lg, f.ljust(7), ('fav ' if useFav else '    ') + ('unfav' if useUnfav else '     '), 'z', zf, zu, 'formonly', ev['form_only_fav'].get('beat'), ev['form_only_fav']['n'], ev['form_only_unfav'].get('beat'), ev['form_only_unfav']['n'], 'k', best['k'], 'b', np.round(bAll, 3), 'gain %.4f' % gain,
               ' fav', fv.get('beat'), fv.get('ratio'), fv['n'], ' neutral', nu.get('beat'), nu['n'], ' unfav', uf.get('beat'), uf.get('ratio'), uf['n'])
     return res
@@ -164,7 +169,7 @@ NFL_GRPS = {f: v[1] for f, v in NFL.items()}
 NFL_MIN = {f: v[2] for f, v in NFL.items()}
 for f in resN: resN[f]['minB'] = NBA_MINB[f]
 for f in resF: resF[f]['grps'] = NFL_GRPS[f]; resF[f]['minB'] = NFL_MIN[f]
-out = {'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'thresh': THRESH, 'sep': SEP, 'z': Z, 'oppMin': OPPMIN,
+out = {'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'thresh': THRESH, 'sep': SEP, 'z': Z, 'oppMin': OPPMIN, 'opp1': OPP1, 'opp2': OPP2,
        'seasons': {'nba': '2021-22 to 2025-26 (graded on the last two)', 'nfl': '2012 to 2025 (graded on 2020-2025)'}, 'nba': resN, 'nfl': resF,
        'groups': {'nba': 'starter/bench x guard/forward/center', 'nfl': 'QB, RB, WR, TE'}}
 json.dump(out, open(os.path.join(OUT, 'matchup_model.json'), 'w'), indent=1)
