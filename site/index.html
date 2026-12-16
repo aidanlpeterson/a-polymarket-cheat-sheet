@@ -161,6 +161,10 @@ td.c,th.c{padding-left:28px!important}td.c{white-space:nowrap}
 .rkn{display:inline-block;min-width:1.2em;margin-right:1pc;text-align:right}
 /* locks */
 .det .why{flex-basis:100%;max-width:80ch}
+/* matchups */
+.mtag{display:inline-block;font-size:11.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;padding:1px 6px;margin-left:0;vertical-align:3px;white-space:nowrap}
+.mtag.fav{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+section>.seg+.seg{margin-top:-14px}
 /* record */
 section>.seg{margin:4px 0 24px}
 .game-rec{margin:30px 0 0}
@@ -185,7 +189,7 @@ table{font-size:14px}.filters input{min-width:0;width:100%}.filters label{flex:1
 </head>
 <body>
 <header><a class="word" href="#">A-Polymarket Cheat Sheet</a>
-<nav aria-label="Sections"><a data-page="ask" href="#">Ask</a><a data-page="matchups" href="#">Games</a><a data-page="locks" href="#">Locks</a><a data-page="record" href="#">Record</a><a data-page="teams" href="#">Teams</a><a data-page="players" href="#">Players</a><a data-page="accuracy" href="#">Accuracy</a></nav>
+<nav aria-label="Sections"><a data-page="ask" href="#">Ask</a><a data-page="games" href="#">Games</a><a data-page="matchups" href="#">Matchups</a><a data-page="locks" href="#">Locks</a><a data-page="record" href="#">Record</a><a data-page="teams" href="#">Teams</a><a data-page="players" href="#">Players</a><a data-page="accuracy" href="#">Accuracy</a></nav>
 <div class="lgsw" role="group" aria-label="League"><button type="button" data-lg="nba" aria-pressed="false">NBA</button><button type="button" data-lg="nfl" aria-pressed="false">NFL</button></div>
 </header>
 <div class="status"><span id="asof">Loading the latest game logs</span><span id="injstat"></span></div>

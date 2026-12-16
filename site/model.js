@@ -170,7 +170,7 @@
   const clampF = x => Math.min(1.4, Math.max(0.7, x));
   PB.CONT = new Set(['fp', 'fpts', 'half', 'ppr', 'dsk', 'min', 'pepa', 'repa']);
   // cfg: {half, priorK, opp, kOpp, sit, kSit, h2h, kH2H, wPrev}; sc: per-stat {b, bw}
-  PB.predict = function (s, cfg, sc = {}, mates = 1) {
+  PB.predict = function (s, cfg, sc = {}, mates = 1, mf = 1) {
     const xs = s.xs, n = xs.length;
     const wts = xs.map((x, i) => cfg.half ? Math.pow(0.5, (n - 1 - i) / cfg.half) : 1);
     const sw = wts.reduce((a, w) => a + w, 0), sx = xs.reduce((a, x, i) => a + wts[i] * x, 0);
@@ -180,6 +180,7 @@
     if (cfg.sit) { fac.push(['venue', shrink(s.ven.ratio, s.ven.n, cfg.kSit, s.priSit.ven || 1)]); if (s.rcOn) fac.push(['rest', shrink(s.rs.ratio, s.rs.n, cfg.kSit, s.priSit.rest || 1)]); }
     if (cfg.h2h) fac.push(['h2h', shrink(s.h2.ratio, s.h2.n, cfg.kH2H)]);
     if (mates !== 1) fac.push(['mates', mates]);
+    if (mf !== 1) fac.push(['matchup', mf]);
     if (sc.b && sc.b !== 1) fac.push(['cal', sc.b]);
     let mu = base; const steps = [];
     fac.forEach(([k, f]) => { const nx = mu * f; steps.push({ k, f, d: nx - mu }); mu = nx; });
@@ -224,7 +225,9 @@
     const cal = L.cal || {}, cfg = cal.cfg || PB.MODEL[L.lg];
     pr.stats.forEach(s => {
       const c = cal.stats && cal.stats[s.f];
-      const P = PB.predict(s, cfg, c || {}, (g.adj && g.adj[s.f] ? g.adj[s.f].f : 1) * (g.minF || 1));
+      const mu = PB.matchupAdopted(L, s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
+      s.mu = mu;
+      const P = PB.predict(s, cfg, c || {}, (g.adj && g.adj[s.f] ? g.adj[s.f].f : 1) * (g.minF || 1), mu ? 1 + mu.boost : 1);
       Object.assign(s, { proj: P.mu, base: P.base, steps: P.steps, sd: P.sd, pGE: P.pGE, pOver: P.pOver, lo: P.lo, hi: P.hi });
       s.rel = PB.reliability(c, g.soft);
       s.calls = PB.calls(s.f, s.proj, s.sd, s.pGE);
@@ -308,6 +311,83 @@
       return pp === 'K';
     }).sort((a, b) => PB.playChance(L, b) - PB.playChance(L, a) || (L.lg === 'nba' ? PB.avgStat(L, b, 'min') - PB.avgStat(L, a, 'min') : PB.avgStat(L, b, 'ppr') - PB.avgStat(L, a, 'ppr')));
   }
+
+  /* ---------- matchups ----------
+     What the opponent gives up to a player's position group, against what he is good at and how he's playing now.
+     O: the players of his group who faced this opponent produced O times their own usual output (each measured
+        against his own average before that game, so a defense isn't called weak for having faced good players).
+     boost = b(tier) * (O' - 1) + bForm * (last 5 / season - 1),  O' shrunk toward 1 by k games.
+     Coefficients, the flag threshold and which stats/sides may be flagged come from matchup_model.json (fit on five
+     past seasons, graded on two it never saw). */
+  const G3 = p5 => (p5 === 'PG' || p5 === 'SG' || p5 === 'G') ? 'G' : p5 === 'C' ? 'C' : 'F';
+  const NFLG = { QB: 'QB', RB: 'RB', FB: 'RB', WR: 'WR', TE: 'TE' };
+  PB.GROUP_LABEL = { SG: 'starting guards', SF: 'starting forwards', SC: 'starting centers', BG: 'bench guards', BF: 'bench forwards', BC: 'bench centers', QB: 'quarterbacks', RB: 'running backs', WR: 'receivers', TE: 'tight ends' };
+  function rowGroup(L, r) { const p = L.players[r.p]; return L.lg === 'nba' ? (r.st === 1 ? 'S' : 'B') + G3(p.p5 || p.p) : NFLG[p.p] || null; }
+  PB.nextGroup = function (L, pi) {
+    const p = L.players[pi];
+    if (L.lg !== 'nba') return NFLG[p.p] || null;
+    const last = L.playerRows[pi].slice(-10); if (!last.length) return null;
+    return (last.filter(r => r.st === 1).length >= last.length / 2 ? 'S' : 'B') + G3(p.p5 || p.p);
+  };
+  const statOf = (r, f) => f === 'pra' ? (r.pts || 0) + (r.reb || 0) + (r.ast || 0) : r[f] || 0;
+  PB.matchupPrep = function (L) {
+    if (L._mu !== undefined) return L._mu;
+    const M = L.mm; if (!M) return (L._mu = null);
+    const out = {};
+    Object.entries(M).forEach(([f, m]) => {
+      if (!m || !m.minPrior) return;
+      const agg = new Map(), players = new Map();
+      L.players.forEach((p, pi) => {
+        const rows = L.playerRows[pi]; if (!rows.length) return;
+        let sum = 0;
+        rows.forEach((r, i) => {
+          const grp = rowGroup(L, r); if (!grp) { sum += statOf(r, f); return; }
+          const k = r.o + '|' + grp; let a = agg.get(k); if (!a) agg.set(k, a = { ac: 0, ex: 0, g: new Set() });
+          a.g.add(r.g);
+          if (i >= 5 && sum > 0) { a.ac += statOf(r, f); a.ex += sum / i; }
+          sum += statOf(r, f);
+        });
+        const n = rows.length, B = sum / n;
+        if (n < m.minPrior || !(B > 0)) return;
+        const grp = PB.nextGroup(L, pi); if (!grp) return;
+        if (B < (m.minB || 0)) return;
+        if (L.lg === 'nba') { if (rows.reduce((s, r) => s + (r.min || 0), 0) / n < 20) return; }
+        else if (!(m.grps || []).includes(grp)) return;
+        const l5 = n >= 5 ? rows.slice(-5).reduce((s, r) => s + statOf(r, f), 0) / 5 : null;
+        players.set(pi, { B, L5: l5, n, grp });
+      });
+      // tier: top third of his group in this stat
+      const byG = new Map(); players.forEach((v, pi) => { if (!byG.has(v.grp)) byG.set(v.grp, []); byG.get(v.grp).push(v.B); });
+      byG.forEach(a => a.sort((x, y) => x - y));
+      players.forEach(v => { const a = byG.get(v.grp); const below = a.filter(x => x < v.B).length; v.pct = a.length > 1 ? below / (a.length - 1) : 0.5; v.top = v.pct >= 2 / 3; });
+      // each defense against each group, ranked (1 = gives up the most relative to what those players usually do)
+      const opp = new Map(), groups = new Set(); agg.forEach((a, k) => { const [o, grp] = k.split('|'); groups.add(grp); if (a.g.size >= m.minPrior && a.ex > 0) opp.set(k, { O: a.ac / a.ex, n: a.g.size }); });
+      groups.forEach(grp => {
+        const list = L.teams.map((t, ti) => [ti, opp.get(ti + '|' + grp)]).filter(x => x[1]).sort((x, y) => y[1].O - x[1].O);
+        list.forEach(([ti, v], i) => { v.rank = i + 1; v.of = list.length; });
+      });
+      out[f] = { m, players, opp };
+    });
+    return (L._mu = out);
+  };
+  // stats whose flags passed the test (others are computed for reference only)
+  PB.matchupStats = (L, all) => { const P = PB.matchupPrep(L); return P ? Object.keys(P).filter(f => all || P[f].m.use) : []; };
+  PB.matchupFor = function (L, pi, game, f) {
+    const P = PB.matchupPrep(L); if (!P || !P[f]) return null;
+    const { m, players, opp } = P[f];
+    const v = players.get(pi); if (!v) return null;
+    const p = L.players[pi], oT = game.h === p.t ? game.a : game.h;
+    const o = opp.get(oT + '|' + v.grp); if (!o) return null;
+    const adj = (o.n * o.O + m.k) / (o.n + m.k) - 1;
+    const form = v.L5 != null ? Math.min(3, v.L5 / v.B) : 1;
+    const oppPart = (v.top ? m.bTop : m.bRest) * adj, formPart = m.bForm * (form - 1);
+    const boost = Math.max(-0.5, Math.min(0.6, oppPart + formPart));
+    const T = (L.mmMeta && L.mmMeta.thresh) || 0.12, OM = (L.mmMeta && L.mmMeta.oppMin) || 0.04;
+    const flag = boost >= T && oppPart >= OM && m.fav ? 'fav' : boost <= -T && oppPart <= -OM && m.unfav ? 'unfav' : null;
+    return { f, opp: oT, grp: v.grp, B: v.B, L5: v.L5, n: v.n, form, top: v.top, pct: v.pct, O: o.O, oN: o.n, rank: o.rank, of: o.of, adj, oppPart, formPart, boost, proj: v.B * (1 + boost), flag };
+  };
+  // adopted into the main projections only for stats where it improved this season's walk-forward test
+  PB.matchupAdopted = (L, f) => !!(L.cal && L.cal.matchup && L.cal.matchup.adopt && L.cal.matchup.adopt.includes(f) && L.mm && L.mm[f] && L.mm[f].use);
   // the stats stored in the prediction ledger and graded on the Record page
   PB.ledgerStats = (L, pi) => L.lg === 'nba' ? ['pts', 'reb', 'ast', 'tpm', 'pra', 'pr', 'pa', 'ra', 'stl', 'blk', 'stocks', 'tov', 'min'] : PB.projStats(L, pi);
 })(PB);

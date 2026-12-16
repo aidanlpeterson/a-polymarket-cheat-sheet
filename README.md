@@ -44,3 +44,27 @@ new predictions appear right after games end. See RUNBOOK.md for the scheduled r
 predicts results for each game-market type; types that don't pass get no model weight. `snapshot.js` prices every side
 (blended chance vs ask plus fee), picks the five best by Kelly fraction (max two per game, one per player), freezes each pick
 at its tip-off and writes `site/data/ledger/locks-<league>-<date>.json`. The Locks tab shows them and grades past locks.
+
+## Matchups of the week
+
+A flag means a player's expected output moves 12%+ because of who he faces. Three inputs, each measured against the player himself:
+what the defense gives up to his position group (the players at his spot who faced it produced X% more/less than their own
+averages: starter/bench × guard/forward/center in the NBA, QB/RB/WR/TE in the NFL), his current form (last 5 vs season),
+and what he's good at (top-third players in a stat are moved about a third as much). The defense alone must push the same way by 4%+.
+
+`pipeline/matchup_fit.py HIST site/data` fits the weights and writes `site/data/matchup_model.json` (refit once a season;
+HIST is the `--history` download). NBA: fit on 2021–24, graded on 2024–26. NFL: fit on 2012–19, graded on 2020–25.
+A stat/side is flagged only if, in the graded seasons, flagged games beat (or fell short of) the player's average at least
+4 points more often than neutral games, with z ≥ 3. Result: NBA points, rebounds, assists, threes and P+R+A both ways, steals
+favorable only; blocks and every NFL stat fail (NFL defense-vs-position shows no effect beyond the player's own level and form),
+so the NFL page lists the week's biggest gaps for reference only.
+
+`backtest.js` re-checks the model on this season's walk-forward: adding the matchup boost to every projection did not lower
+log loss by 0.001 or more for any stat, so projections are unchanged and matchups are a separate flag layer
+(`calibration.json` → `matchup`).
+
+`pipeline/matchups.js` (run by `refresh.sh`) flags every game in the next 7 days, compares each flag with Polymarket's props for
+that player and stat (props appear on game day), at Polymarket's most central line: its chance vs ours with and without the
+matchup. Verdicts: priced in, not moved, leans the other way; outlier = not moved or the other way and 6+ points from our matchup
+chance; no verdict on lines priced under 20% or over 80%. Flags update every run, freeze at tip-off, are graded after the game
+(`site/data/ledger/mu-nba-<date>.json`), and the page shows them in `site/data/matchups.json`.

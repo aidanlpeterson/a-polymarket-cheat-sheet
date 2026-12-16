@@ -61,9 +61,9 @@
   }
   async function loadLeague(lg, show) {
     if (S.L[lg]) return S.L[lg];
-    if (!S.extra) S.extra = Promise.all([fetchJSON('data/injuries.json').catch(() => null), fetchJSON('data/calibration.json').catch(() => null), fetchJSON('data/meta.json').then(m => (S.meta = m)).catch(() => null)]);
+    if (!S.extra) S.extra = Promise.all([fetchJSON('data/injuries.json').catch(() => null), fetchJSON('data/calibration.json').catch(() => null), fetchJSON('data/meta.json').then(m => (S.meta = m)).catch(() => null), fetchJSON('data/matchup_model.json').catch(() => null)]);
     if (!S['p' + lg]) S['p' + lg] = Promise.all([fetchJSON('data/' + lg + '.json', show ? n => { const el = $('#loadmsg'); if (el) el.textContent = 'Loading ' + lg.toUpperCase() + ' game logs, ' + (n / 1e6).toFixed(1) + ' MB'; } : null), S.extra])
-      .then(([d, [inj, cal]]) => { const L = PB.prepare(d); L.cal = cal && cal[lg]; if (L.cal && cal.value) L.cal.value = cal.value; if (inj && inj[lg]) { PB.setInjuries(L, inj[lg]); L.injChecked = inj[lg].checked; } return (S.L[lg] = L); });
+      .then(([d, [inj, cal, , mm]]) => { const L = PB.prepare(d); L.cal = cal && cal[lg]; if (mm) { L.mm = mm[lg]; L.mmMeta = mm; } if (L.cal && cal.value) L.cal.value = cal.value; if (inj && inj[lg]) { PB.setInjuries(L, inj[lg]); L.injChecked = inj[lg].checked; } return (S.L[lg] = L); });
     return S['p' + lg];
   }
   async function loadHist(lg) {
@@ -92,11 +92,11 @@
   function go(hash) { if (location.hash === '#' + hash) route(); else location.hash = hash; }
   async function route() {
     const h = (location.hash || '').slice(1) || S.lg;
-    const m = h.match(/^(nba|nfl)(?:-(matchups|locks|record|teams|players|team|player|game|accuracy))?(?:-(.+))?$/);
+    const m = h.match(/^(nba|nfl)(?:-(games|matchups|locks|record|teams|players|team|player|game|accuracy))?(?:-(.+))?$/);
     const lg = m ? m[1] : S.lg, page = m && m[2] || 'ask', id = m && m[3];
     S.lg = lg; store.set('lg', lg);
     document.querySelectorAll('[data-lg]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lg === lg));
-    document.querySelectorAll('nav a[data-page]').forEach(a => { a.href = '#' + lg + (a.dataset.page === 'ask' ? '' : '-' + a.dataset.page); a.toggleAttribute('aria-current', a.dataset.page === page || (a.dataset.page === 'teams' && page === 'team') || (a.dataset.page === 'players' && page === 'player') || (a.dataset.page === 'matchups' && page === 'game')); });
+    document.querySelectorAll('nav a[data-page]').forEach(a => { a.href = '#' + lg + (a.dataset.page === 'ask' ? '' : '-' + a.dataset.page); a.toggleAttribute('aria-current', a.dataset.page === page || (a.dataset.page === 'teams' && page === 'team') || (a.dataset.page === 'players' && page === 'player') || (a.dataset.page === 'games' && page === 'game')); });
     if (!S.L[lg]) view.innerHTML = '<p class="loading" id="loadmsg">Loading ' + lg.toUpperCase() + ' game logs</p>';
     let L;
     try { L = await loadLeague(lg, true); } catch (e) { view.innerHTML = '<section><h1 class="mast s">Not loaded</h1><p class="lede">The ' + lg.toUpperCase() + ' data file didn’t load (' + esc(e.message) + '). Reload the page to try again.</p></section>'; return; }
@@ -104,7 +104,7 @@
     $('#injstat').textContent = injCheckedText(L);
     stampUpdated();
     const other = lg === 'nba' ? 'nfl' : 'nba'; setTimeout(() => loadLeague(other).catch(() => { }), 1500);
-    ({ ask: () => renderAsk(L), matchups: () => renderGames(L), teams: () => renderTeams(L), players: () => renderPlayers(L), team: () => renderTeam(L, L.teamIndex.get(id)),
+    ({ ask: () => renderAsk(L), games: () => renderGames(L), matchups: () => renderMatchups(L), teams: () => renderTeams(L), players: () => renderPlayers(L), team: () => renderTeam(L, L.teamIndex.get(id)),
       player: () => renderPlayer(L, L.pidIndex.get(id)), game: () => renderGame(L, +id), accuracy: () => renderAccuracy(L), record: () => renderRecord(L), locks: () => renderLocks(L) })[page]();
     if (page !== 'ask') window.scrollTo(0, 0);
     if (S.lastPage !== h) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); S.lastPage = h; }
@@ -288,7 +288,7 @@
       (under.length ? '<section><h2>Under way</h2><p class="small">Predictions for these games locked at tip-off; they’ll be graded on the Record page once final.</p>' + toc(under.map(gameRow), 'm') + '</section>' : '') +
       (up.length || under.length ? '' : '<section><p class="lede">No upcoming games are on the schedule file.</p></section>') +
       '<section id="shifts"></section>';
-    if (!H) { loadHist(L.lg).then(() => { if (/matchups$/.test(location.hash)) renderGames(L); }); }
+    if (!H) { loadHist(L.lg).then(() => { if (/games$/.test(location.hash)) renderGames(L); }); }
     else renderShifts(L, H, up.filter(([g]) => g.d === days[0]).map(([g]) => g));
     lastNight(L);
   }
@@ -321,7 +321,7 @@
   }
   async function renderGame(L, gi) {
     const g = L.next[gi];
-    if (!g) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That game isn’t on the schedule any more. <a href="#' + L.lg + '-matchups">See upcoming games</a>.</p></section>'; return; }
+    if (!g) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That game isn’t on the schedule any more. <a href="#' + L.lg + '-games">See upcoming games</a>.</p></section>'; return; }
     view.innerHTML = '<section><p class="loading histmsg">Loading career game logs</p></section>';
     const H = await loadHist(L.lg);
     if (!location.hash.endsWith('game-' + gi)) return;
@@ -343,7 +343,7 @@
       return table('inj' + ti, [{ k: 'n', l: 'Player' }, { k: 'st', l: 'Status' }, { k: 'pl', l: 'Plays', n: 1 }, { k: 'note', l: 'Latest note', ns: 1 }],
         list.sort((a, b) => (PB.PLAY[a.st] ?? 1) - (PB.PLAY[b.st] ?? 1)).map(e => ({ n: e.n, _n: e.p != null ? playerLink(L, e.p) : esc(e.n), st: PB.STATUS[e.st], pl: PB.PLAY[e.st], _pl: P(PB.PLAY[e.st]), _note: esc((e.inj ? e.inj + '. ' : '') + e.note) })));
     };
-    view.innerHTML = '<section><p class="crumb"><a href="#' + L.lg + '-matchups">All games</a></p><h1 class="mast s">' + esc(L.teams[g.a].nick) + '<br>at ' + esc(L.teams[g.h].nick) + '</h1>' +
+    view.innerHTML = '<section><p class="crumb"><a href="#' + L.lg + '-games">All games</a></p><h1 class="mast s">' + esc(L.teams[g.a].nick) + '<br>at ' + esc(L.teams[g.h].nick) + '</h1>' +
       '<p class="lede">' + fmtDate(g.d, true) + (g.time && g.time !== 'undefined' ? ', ' + esc(g.time) + ' ET' : '') + (restText(L, g.ar) || restText(L, g.hr) ? '. ' + esc([restText(L, g.ar) ? L.teams[g.a].nick + ' on ' + restText(L, g.ar) : '', restText(L, g.hr) ? L.teams[g.h].nick + ' on ' + restText(L, g.hr) : ''].filter(Boolean).join('; ')) : '') + '.</p>' +
       toc([row(esc(L.teams[fav].nick) + ' win', PC(pf), '<span>' + winNote + '</span><span class="gbar"><i style="--w:' + (pf * 100).toFixed(1) + '%"></i><em style="left:50%"></em></span>'), row(esc(L.teams[dog].nick) + ' win', PC(1 - pf)),
         row('Predicted margin', esc(L.teams[O.margin >= 0 ? g.h : g.a].a) + ' by ' + Math.abs(O.margin).toFixed(1)),
@@ -501,7 +501,8 @@
     const sel = S.selStat[pi] && ids.includes(S.selStat[pi]) ? S.selStat[pi] : ids[0];
     const st = o.gate.st;
     const playDet = st && st.st !== 'cleared' ? '<span>' + esc(PB.STATUS[st.st] + (st.inj ? ', ' + st.inj.toLowerCase() : '') + '. ' + st.note) + '</span><span>Rate measured on ten seasons of NFL injury reports' + (L.lg === 'nba' ? ', used as the NBA estimate' : '') + '</span>' : '<span>Not on the injury report</span>';
-    const statRows = o.pr.stats.map(s => '<li' + (s.f === sel ? ' class="sel"' : '') + '><button type="button" class="row" data-pstat="' + s.f + '" aria-pressed="' + (s.f === sel) + '"><span class="lbl">' + esc(L.stat.player.get(s.f).label) + '</span><span class="num">' + fmt1(s.proj) + '</span></button><div class="det"><span>' + callsText(s) + '</span><span>Reliability <b>' + s.rel.grade + '</b></span></div></li>');
+    const muTag = f => { const m = PB.matchupStats(L).includes(f) ? PB.matchupFor(L, pi, g, f) : null; return m && m.flag ? '<span class="mtag ' + (m.flag === 'fav' ? 'fav' : 'unf') + '">' + (m.flag === 'fav' ? 'Favorable' : 'Unfavorable') + '</span>' : ''; };
+    const statRows = o.pr.stats.map(s => '<li' + (s.f === sel ? ' class="sel"' : '') + '><button type="button" class="row" data-pstat="' + s.f + '" aria-pressed="' + (s.f === sel) + '"><span class="lbl">' + esc(L.stat.player.get(s.f).label) + (muTag(s.f) ? ' ' + muTag(s.f) : '') + '</span><span class="num">' + fmt1(s.proj) + '</span></button><div class="det"><span>' + callsText(s) + '</span><span>Reliability <b>' + s.rel.grade + '</b></span></div></li>');
     $('#projsec').innerHTML = '<h2>' + (home ? 'vs ' : 'at ') + esc(opp.n) + ',<br>' + fmtDate(g.d, true) + '</h2>' +
       toc([row('Chance he plays', PC(o.play), playDet)], 'm') + (o.gate.matesNote ? '<p class="small">' + esc(o.gate.matesNote) + '.</p>' : '') +
       '<p class="small"><a href="#' + L.lg + '-game-' + gi + '">Full game page</a></p>' +
@@ -524,7 +525,16 @@
       '<form class="line" id="lineform" data-pi="' + pi + '" data-f="' + f + '"><label for="lineval">Line</label><input id="lineval" type="number" step="0.5" inputmode="decimal" value="' + line + '"><output>' + lineOut(s, line, o.play) + '</output></form>' +
       '<p class="small" id="hitline">Went over ' + line + ': ' + hit(rows) + ' games this season, ' + hit(rows.slice(-10)) + ' of his last 10, ' + hit(vsOpp) + ' career games vs ' + esc(opp.a) + '.</p>' +
       '<p class="small">Reliability <b>' + s.rel.grade + '</b>: ' + esc(s.rel.note) + '. Eight in ten outcomes should land between ' + fmt1(s.lo) + ' and ' + fmt1(s.hi) + '.</p>' +
-      '<p class="small">Context, not in the number: ' + esc(opp.nick) + ' allow ' + s.opp.oppAvg.toFixed(1) + ' ' + stl.label.toLowerCase() + ' a game to ' + grp.label + ' (league ' + s.opp.lgAvg.toFixed(1) + '); he has ' + s.h2.n + ' career games against them at ' + Math.round(s.h2.ratio * 100) + '% of his usual. Testing found that opponent, home/road, rest and head-to-head adjustments made predictions less accurate, so they are left out.</p>';
+      muWhy(L, pi, o.pr.game, f) +
+      '<p class="small">Context, not in the number: ' + esc(opp.nick) + ' allow ' + s.opp.oppAvg.toFixed(1) + ' ' + stl.label.toLowerCase() + ' a game to ' + grp.label + ' (league ' + s.opp.lgAvg.toFixed(1) + '); he has ' + s.h2.n + ' career games against them at ' + Math.round(s.h2.ratio * 100) + '% of his usual. Testing found that opponent, home/road, rest and head-to-head adjustments applied to every game made predictions less accurate, so they are left out; only matchups strong enough to matter are flagged, on the <a href="#' + L.lg + '-matchups">Matchups</a> page.</p>';
+  }
+  function muWhy(L, pi, game, f) {
+    if (!L.mm || !PB.matchupStats(L, true).includes(f)) return '';
+    const m = PB.matchupFor(L, pi, game, f); if (!m) return '';
+    const used = PB.matchupStats(L).includes(f), T = (L.mmMeta && L.mmMeta.thresh) || 0.12;
+    const grp = PB.GROUP_LABEL[m.grp] || m.grp, opp = L.teams[m.opp];
+    const verdict = m.flag ? '<b>' + (m.flag === 'fav' ? 'Favorable' : 'Unfavorable') + ' matchup.</b> ' : !used ? 'Not flagged: this stat didn’t pass the matchup test. ' : 'Below the ' + Math.round(T * 100) + '% flag line. ';
+    return '<p class="small">Matchup: ' + verdict + esc(opp.nick) + ' have let ' + esc(grp) + ' produce ' + Math.abs((m.O - 1) * 100).toFixed(0) + '% ' + (m.O >= 1 ? 'more' : 'less') + ' than their own averages (' + ord(m.rank) + ' of ' + m.of + '). With his form (last 5 ' + fmt1(m.L5) + ' against ' + fmt1(m.B) + '), the expected change is ' + (m.boost >= 0 ? '+' : '−') + Math.abs(m.boost * 100).toFixed(0) + '%' + (m.top ? '; he’s in the top third at his spot, so matchups move him less' : '') + '.</p>';
   }
   function lineOut(s, v, play) {
     const po = s.pOver(v);
@@ -610,6 +620,105 @@
       '<section><h2>Why no spreads,<br>totals or winners</h2><p class="lede">Game lines were tested first. Across the season, once you know the closing betting line, the model’s disagreement with it hasn’t predicted results, so it gets no say there. A pick on those markets would just be the market’s own number.</p>' +
       toc([typeRow('ml', 'Winners (moneyline)'), typeRow('spread', 'Spreads'), typeRow('total', 'Totals')], 'm') +
       '<p class="small">Player props are where value can exist: Polymarket’s prop books are thin, and the model’s player percentages tested well (see Record). Props can’t yet be tested against Polymarket’s own past prices, so the model is blended toward the price: halfway for High-reliability stats, a third for Good, a fifth for Fair. That discount is why a 20-point disagreement can end up a 4-point edge. Every day’s prop prices are being saved so that blend can be fitted from results. ' + (L.lg === 'nfl' ? 'Polymarket lists no NFL player props, so NFL locks come only from game lines, which currently show no edge.' : '') + '</p></section>';
+  }
+
+  /* ---------- MATCHUPS: the week's favorable and unfavorable matchups, and how Polymarket prices them ---------- */
+  async function loadMatchups() {
+    if (S.mu && Date.now() - S.muAt < 10 * 60e3) return S.mu;
+    try { S.mu = await fetchJSON('data/matchups.json'); S.muAt = Date.now(); } catch (e) { S.mu = null; }
+    return S.mu;
+  }
+  const pct = (x, d = 0) => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(d) + '%';
+  const muStatLabel = (M, lg, f) => ((M.model[lg] || {})[f] || {}).label || f;
+  const nick = (L, a) => { const ti = L.teamIndex.get(String(a).toLowerCase()); return ti != null ? L.teams[ti].nick : a; };
+  function mktText(L, e) {
+    const k = e.mkt; if (!k) return '';
+    const side = k.side.toLowerCase(), line = k.main.l;
+    const lab = '<b>' + k.side + ' ' + line + '</b>';
+    const med = k.med != null ? ' Its line sits at ' + fmt1(k.med) + '.' : '';
+    if (k.view === 'far') return '<span>Polymarket: its nearest line is ' + lab + ' at ' + P(k.midSide) + ' for the ' + side + ', a long shot, so no market verdict.</span>';
+    const nums = 'Polymarket <b>' + P(k.midSide) + '</b> for ' + lab + '; ours with the matchup <b>' + PC(k.p) + '</b>, without it ' + P(k.p0) + '.' + med;
+    const verdict = { priced: 'Polymarket has priced the matchup in.', unpriced: 'Polymarket hasn’t moved for the matchup.', against: 'Polymarket leans the other way: below even our no-matchup chance.' }[k.view];
+    return '<span>' + nums + '</span><span><b>' + verdict + '</b>' + (k.outlier ? ' Outlier: ' + sign(k.gap * 100, 0) + ' points between our matchup chance and the market.' : '') + '</span>' +
+      (e.moves && e.moves.length ? '<span>Market line moved: ' + [e.first.med].concat(e.moves.map(m => m.med)).filter(x => x != null).map(fmt1).join(' → ') + ' since ' + fmtDate(e.first.at.slice(0, 10)) + '</span>' : '');
+  }
+  function muRow(L, M, e, opt = {}) {
+    const fav = e.flag === 'fav', st = muStatLabel(M, 'nba', e.f), grp = PB.GROUP_LABEL[e.grp] || e.grp;
+    const pi = L.pidIndex.get(e.p), href = pi != null ? playerHref(L, pi) : null;
+    const oPct = (e.O - 1), more = oPct >= 0;
+    const withM = (e.proj != null ? e.proj : e.B) * (1 + e.boost);
+    const res = e.res ? (e.res.dnp ? '<span><b>Did not play</b></span>' : '<span><b>' + (e.res.beat ? 'Beat' : 'Missed') + '</b> his average: ' + fmt1(e.res.x) + ' against ' + fmt1(e.B) + (e.res.won != null ? '; the ' + e.mkt.side.toLowerCase() + ' ' + e.mkt.main.l + ' ' + (e.res.won ? 'won' : 'lost') : '') + '</span>') : '';
+    const det = [
+      '<span>' + esc(nick(L, e.opp)) + ' have let ' + esc(grp) + ' produce <b>' + Math.abs(oPct * 100).toFixed(0) + '% ' + (more ? 'more' : 'less') + '</b> ' + esc(st.toLowerCase()) + ' than their own averages (' + ord(e.rank) + ' of ' + e.of + ', ' + e.oN + ' games)</span>',
+      '<span>Form: last 5 ' + fmt1(e.L5) + ' against ' + fmt1(e.B) + ' on the season</span>',
+      e.top ? '<span>One of the best at his spot in this stat: matchups move players like him less, and that’s counted</span>' : '',
+      '<span>Expected ' + pct(e.boost) + ': opponent ' + pct(e.oppPart) + ', form ' + pct(e.formPart) + '. Season ' + fmt1(e.B) + (e.proj != null ? ', our projection ' + fmt1(e.proj) : '') + ', with the matchup <b>' + fmt1(withM) + '</b></span>',
+      e.st ? '<span><b>' + esc(PB.STATUS[e.st] || e.st) + '</b>, ' + P(e.play) + ' to play</span>' : '',
+      opt.market === false ? '' : mktText(L, e), res,
+      '<span class="gbar"><i style="--w:' + (Math.min(1, Math.abs(e.boost) / 0.4) * 100).toFixed(1) + '%"></i><em style="left:' + (0.12 / 0.4 * 100).toFixed(1) + '%"></em></span>'].filter(Boolean).join('');
+    const lbl = esc(e.n) + '<small class="tm"> ' + esc(e.tm) + (e.home ? ' vs ' : ' at ') + esc(e.opp) + ' · ' + esc(st) + '</small> <span class="mtag ' + (fav ? 'fav' : 'unf') + '">' + (fav ? 'Favorable' : 'Unfavorable') + '</span>';
+    return row(lbl, (e.boost > 0 ? '+' : '−') + '<span data-count="' + Math.round(Math.abs(e.boost) * 100) + '">' + Math.round(Math.abs(e.boost) * 100) + '%</span>', det, href);
+  }
+  function mktRow(L, M, e) {
+    const k = e.mkt, st = muStatLabel(M, 'nba', e.f), pi = L.pidIndex.get(e.p);
+    const det = mktText(L, e) + '<span>' + (e.flag === 'fav' ? 'Favorable' : 'Unfavorable') + ' matchup, ' + pct(e.boost) + ': ' + esc(nick(L, e.opp)) + ' ' + ord(e.rank) + ' of ' + e.of + ' against ' + esc(PB.GROUP_LABEL[e.grp] || e.grp) + '</span>' +
+      '<span class="gbar"><i style="--w:' + (k.p * 100).toFixed(1) + '%"></i><em style="left:' + (k.midSide * 100).toFixed(1) + '%"></em></span>';
+    return row(esc(e.n) + ' ' + k.side.toLowerCase() + ' ' + k.main.l + ' ' + esc(st.toLowerCase()) + (k.outlier ? ' <span class="mtag fav">Outlier</span>' : ''), PC(k.p) + '<small>vs ' + P(k.midSide) + '</small>', det, pi != null ? playerHref(L, pi) : null);
+  }
+  async function renderMatchups(L) {
+    if (!S.mu) view.innerHTML = '<section><h1 class="mast">Matchups</h1><p class="loading">Loading the week’s matchups</p></section>';
+    const M = await loadMatchups();
+    if (!/matchups/.test(location.hash)) return;
+    if (!M) { view.innerHTML = '<section><h1 class="mast">Matchups</h1><p class="lede">The matchup file didn’t load. Reload the page to try again.</p></section>'; return; }
+    const lg = L.lg, model = M.model[lg] || {}, T = Math.round(M.thresh * 100);
+    const testRows = Object.entries(model).filter(([f]) => f !== 'seasons').map(([f, m]) => {
+      const t = m.test || {}, fv = t.fav || {}, nu = t.neutral || {}, uf = t.unfav || {};
+      const c = ((M.confirm[lg] || {}).stats || {})[f];
+      const sides = m.fav && m.unfav ? 'Flagged both ways' : m.fav ? 'Favorable flags only' : m.unfav ? 'Unfavorable flags only' : 'Not flagged';
+      const det = (fv.beat != null ? '<span>Favorable: beat their own average <b>' + P(fv.beat) + '</b> of ' + fv.n.toLocaleString() + ' games</span>' : '<span>Favorable: too few games (' + (fv.n || 0) + ')</span>') +
+        (nu.beat != null ? '<span>Neutral: ' + P(nu.beat) + '</span>' : '') +
+        (uf.beat != null ? '<span>Unfavorable: <b>' + P(uf.beat) + '</b> of ' + uf.n.toLocaleString() + '</span>' : '<span>Unfavorable: too few games (' + (uf.n || 0) + ')</span>') +
+        (c && (c.fav.n || c.unfav.n) ? '<span>This season so far: favorable ' + (c.fav.n ? P(c.fav.beat) + ' of ' + c.fav.n : 'none') + ', unfavorable ' + (c.unfav.n ? P(c.unfav.beat) + ' of ' + c.unfav.n : 'none') + ', neutral ' + P(c.neutral.beat) + '</span>' : '') +
+        (fv.beat != null && nu.beat != null ? '<span class="gbar"><i style="--w:' + (fv.beat * 100).toFixed(1) + '%"></i><em style="left:' + (nu.beat * 100).toFixed(1) + '%"></em></span>' : '');
+      return row(esc(m.label) + '<small class="tm"> ' + sides + '</small>', fv.beat != null ? PC(fv.beat) + '<small>vs ' + P(nu.beat) + '</small>' : '–', det);
+    });
+    const method = '<section><h2>How a flag<br>is made</h2><p class="lede">Three things, all measured against the player himself. What the defense gives up to his position: the players at his spot who faced it produced X% more or less than their own averages, so a defense isn’t called weak just for having faced good players. How he’s playing now: his last five games against his season. What he’s good at: players in the top third at their position in a stat are moved about a third as much by matchups.</p>' +
+      '<p class="small">Those combine into an expected change. A flag needs ' + T + '% or more, with the defense on its own pushing the same way by at least ' + Math.round(M.oppMin * 100) + '%. The weights were fitted on ' + esc(model.seasons || '') + ', and graded on seasons the fit never saw. A stat is flagged only on a side where, in those test seasons, flagged games beat (or fell short of) the player’s average clearly more often than neutral games: at least 4 points apart, with z of 3 or more. Below: how often players beat their own season average, by flag.</p>' +
+      toc(testRows, 'm') + '</section>';
+    if (lg === 'nfl') {
+      const ref = (M.nfl && M.nfl.reference || []).slice().sort((a, b) => Math.abs(b.O - 1) - Math.abs(a.O - 1)).slice(0, 16);
+      const lab = { ryds: 'rushing yards', recyds: 'receiving yards', pyds: 'passing yards' };
+      view.innerHTML = '<section><h1 class="mast">Matchups</h1><p class="lede">No NFL flags. Over 14 seasons, what an NFL defense had allowed to a position didn’t predict how players at that position did against it, once you know their own level and form. Rushing yards: favorable matchups beat the player’s average 40% of the time, neutral ones 41%.</p>' +
+        '<p class="small">Seventeen games is too few to tell a defense’s real weakness from noise. The biggest defense-versus-position gaps this week are below for reference. They are not predictions.</p></section>' +
+        '<section class="inv"><h2>Biggest gaps<br>this week</h2>' + (ref.length ? toc(ref.map(r => row(esc(r.tm) + ' ' + esc(PB.GROUP_LABEL[r.grp] || r.grp) + '<small class="tm"> vs ' + esc(r.opp) + ', ' + fmtDate(r.d) + '</small>', pct(r.O - 1),
+          '<span>' + esc(nick(L, r.opp)) + ' have let ' + esc(PB.GROUP_LABEL[r.grp] || r.grp) + ' gain ' + Math.abs((r.O - 1) * 100).toFixed(0) + '% ' + (r.O >= 1 ? 'more' : 'fewer') + ' ' + lab[r.f] + ' than their own averages (' + ord(r.rank) + ' of ' + r.of + ', ' + r.oN + ' games)</span>' + (r.lead ? '<span>' + esc(r.lead) + ' averages ' + fmt1(r.leadAvg) + '</span>' : ''))), 'm') : '<p class="lede">No games this week.</p>') + '</section>' + method;
+      return;
+    }
+    const N = M.nba, side = S.muSide || 'all', stat = S.muStat || 'all';
+    const ORD = ['pts', 'reb', 'ast', 'tpm', 'pra', 'stl', 'blk'];
+    const stats = [...new Set(N.flags.map(e => e.f))].sort((a, b) => ORD.indexOf(a) - ORD.indexOf(b));
+    const list = N.flags.filter(e => (side === 'all' || e.flag === side) && (stat === 'all' || e.f === stat));
+    const days = [...new Set(list.map(e => e.d))];
+    const segS = '<div class="seg" role="group" aria-label="Which flags">' + [['all', 'All'], ['fav', 'Favorable'], ['unfav', 'Unfavorable']].map(([v, l]) => '<button type="button" data-mus="' + v + '" aria-pressed="' + (side === v) + '">' + l + '</button>').join('') + '</div>';
+    const segT = '<div class="seg" role="group" aria-label="Stat">' + [['all', 'Every stat']].concat(stats.map(f => [f, muStatLabel(M, lg, f)])).map(([v, l]) => '<button type="button" data-mut="' + v + '" aria-pressed="' + (stat === v) + '">' + esc(l) + '</button>').join('') + '</div>';
+    const priced = N.flags.filter(e => e.mkt && e.mkt.view !== 'far').sort((a, b) => b.mkt.outlier - a.mkt.outlier || b.mkt.gap - a.mkt.gap);
+    const far = N.flags.filter(e => e.mkt && e.mkt.view === 'far').length;
+    const R = N.record, fv = R.fav, uf = R.unfav, graded = fv.n + uf.n;
+    const tf = ((model.pts || {}).test || {});
+    view.innerHTML = '<section><h1 class="mast">Matchups</h1><p class="lede">' + (N.from ? fmtDate(N.from, true) + ' to ' + fmtDate(N.to, true) + ': ' : '') + N.flags.length + ' flagged matchups across ' + N.games + ' games. Each is a player whose expected output moves ' + T + '% or more because of who he’s facing, measured against what that defense allows at his position and how he’s playing now.</p>' +
+      '<p class="small">Re-checked every two hours with the latest games, injuries and prices. Flags freeze at tip-off and are graded after the game. ' + (M.made ? 'Last checked ' + esc(new Date(M.made).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '.' : '') + '</p></section>' +
+      '<section class="inv"><h2>Against<br>Polymarket</h2>' + (priced.length ? '<p class="small">Flagged players Polymarket has priced at a line near his range. Compared at the same line, in chances: Polymarket, our matchup-adjusted chance, and ours without the matchup. Outlier means the market sits ' + '6+ points from our matchup chance, either because it hasn’t moved for the matchup or because it leans the other way.</p>' + toc(priced.map(e => mktRow(L, M, e)), 'm') :
+        '<p class="lede">Nothing to compare yet.</p>') + '<p class="small">Polymarket posts player props on game day, so later days fill in as their games approach. ' + (far ? far + ' flagged player' + (far === 1 ? ' has' : 's have') + ' only long-shot lines listed (priced under 20% or over 80%), which get no verdict.' : '') +
+        (R.market.n ? ' Graded so far: the flagged side won ' + R.market.won + ' of ' + R.market.n + ' at Polymarket’s line (its prices said ' + R.market.expected.toFixed(1) + ')' + (R.outlier.n ? '; outliers ' + R.outlier.won + ' of ' + R.outlier.n + ' (market said ' + R.outlier.expected.toFixed(1) + ')' : '') + '.' : '') + '</p></section>' +
+      '<section><h2>The week</h2>' + segS + segT +
+      (days.length ? days.map(d => '<h3>' + fmtDate(d, true) + '</h3>' + toc(list.filter(e => e.d === d).map(e => muRow(L, M, e)), 'm')).join('') : '<p class="lede">No flags match.</p>') +
+      '<p class="small">The bar is the expected change; the mark is the ' + T + '% flag line.</p></section>' +
+      '<section class="inv"><h2>Record</h2>' + (graded ? toc([
+        row('Favorable flags', fv.n ? PC(fv.beat / fv.n) : '–', '<span>' + fv.beat + ' of ' + fv.n + ' beat their own average' + (tf.fav && tf.fav.beat != null ? '; in testing, favorable flags beat it ' + P(tf.fav.beat) + ' and neutral games ' + P(tf.neutral.beat) : '') + '</span>'),
+        row('Unfavorable flags', uf.n ? PC(uf.beat / uf.n) : '–', '<span>' + uf.beat + ' of ' + uf.n + ' beat their own average (lower is right)' + (tf.unfav && tf.unfav.beat != null ? '; in testing, ' + P(tf.unfav.beat) : '') + '</span>'),
+        R.dnp ? row('Didn’t play', R.dnp + '', '<span>not graded</span>') : ''], 'm') +
+        '<h3>Latest graded</h3>' + toc(N.recent.slice(0, 30).map(e => muRow(L, M, e)), 'm')
+        : '<p class="lede">Nothing graded yet. Tonight’s flags are graded here once their games are final.</p>') + '</section>' + method;
   }
 
   /* ---------- RECORD: predictions against outcomes ---------- */
@@ -743,7 +852,7 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('button,[data-lg]'); if (!b) return;
     const L = S.L[S.lg];
-    if (b.dataset.lg) { e.preventDefault(); const page = (location.hash.match(/^#(?:nba|nfl)-(matchups|locks|record|teams|players|accuracy)/) || [])[1]; go(b.dataset.lg + (page ? '-' + page : '')); return; }
+    if (b.dataset.lg) { e.preventDefault(); const page = (location.hash.match(/^#(?:nba|nfl)-(games|matchups|locks|record|teams|players|accuracy)/) || [])[1]; go(b.dataset.lg + (page ? '-' + page : '')); return; }
     if (b.dataset.sort) { sortTable(b.dataset.sort, b.dataset.k); return; }
     if (b.dataset.split) {
       const sp = b.dataset.split === 'q' ? S.Q[S.lg].split : S.pageSplit;
@@ -755,6 +864,7 @@
     if (b.dataset.fact != null) { const f = S.facts[S.lg][+b.dataset.fact]; S.Q[S.lg] = JSON.parse(JSON.stringify(Object.assign({}, f.Q, { limit: 10 }))); $('#q').value = ''; $('#parsenote').textContent = ''; renderBuilder(L); renderResult(L); $('#result').scrollIntoView({ block: 'start' }); return; }
     if (b.id === 'morefacts') { renderFacts(L, true); return; }
     if (b.dataset.rec) { S.recSrc = b.dataset.rec; renderRecord(L); return; }
+    if (b.dataset.mus || b.dataset.mut) { if (b.dataset.mus) S.muSide = b.dataset.mus; if (b.dataset.mut) S.muStat = b.dataset.mut; const y = window.scrollY; renderMatchups(L).then(() => window.scrollTo(0, y)); return; }
     if (b.dataset.recday) { S.recDay = b.dataset.recday; const y = window.scrollY; renderRecord(L).then(() => window.scrollTo(0, y)); return; }
     if (b.dataset.pstat) {
       const pi = L.pidIndex.get(location.hash.split('player-')[1]); S.selStat[pi] = b.dataset.pstat;

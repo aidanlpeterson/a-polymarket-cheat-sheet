@@ -1,0 +1,801 @@
+{
+ "built": "2026-12-16T19:36:34Z",
+ "thresh": 0.12,
+ "sep": 0.04,
+ "z": 3.0,
+ "oppMin": 0.04,
+ "seasons": {
+  "nba": "2021-22 to 2025-26 (graded on the last two)",
+  "nfl": "2012 to 2025 (graded on 2020-2025)"
+ },
+ "nba": {
+  "pts": {
+   "use": true,
+   "fav": true,
+   "unfav": true,
+   "z": [
+    10.34,
+    5.57
+   ],
+   "k": 128,
+   "bTop": 0.7751,
+   "bRest": 2.4633,
+   "bForm": 0.3092,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 22833,
+    "gain": 0.0292,
+    "fav": {
+     "n": 1593,
+     "ratio": 1.202,
+     "beat": 0.605,
+     "se": 0.013
+    },
+    "neutral": {
+     "n": 8868,
+     "ratio": 0.992,
+     "beat": 0.467,
+     "se": 0.005
+    },
+    "unfav": {
+     "n": 473,
+     "ratio": 0.843,
+     "beat": 0.342,
+     "se": 0.023
+    },
+    "form_only_fav": {
+     "n": 1162,
+     "ratio": 1.14,
+     "beat": 0.572,
+     "se": 0.015
+    },
+    "form_only_unfav": {
+     "n": 572,
+     "ratio": 0.92,
+     "beat": 0.423,
+     "se": 0.021
+    }
+   },
+   "minPrior": 10,
+   "minB": 8
+  },
+  "reb": {
+   "use": true,
+   "fav": true,
+   "unfav": true,
+   "z": [
+    6.79,
+    4.81
+   ],
+   "k": 256,
+   "bTop": 1.2901,
+   "bRest": 3.1337,
+   "bForm": 0.2459,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 20934,
+    "gain": 0.0183,
+    "fav": {
+     "n": 927,
+     "ratio": 1.147,
+     "beat": 0.55,
+     "se": 0.016
+    },
+    "neutral": {
+     "n": 9990,
+     "ratio": 0.975,
+     "beat": 0.434,
+     "se": 0.005
+    },
+    "unfav": {
+     "n": 252,
+     "ratio": 0.789,
+     "beat": 0.294,
+     "se": 0.031
+    },
+    "form_only_fav": {
+     "n": 433,
+     "ratio": 1.177,
+     "beat": 0.566,
+     "se": 0.024
+    },
+    "form_only_unfav": {
+     "n": 199,
+     "ratio": 0.771,
+     "beat": 0.291,
+     "se": 0.035
+    }
+   },
+   "minPrior": 10,
+   "minB": 3
+  },
+  "ast": {
+   "use": true,
+   "fav": true,
+   "unfav": true,
+   "z": [
+    8.54,
+    7.23
+   ],
+   "k": 512,
+   "bTop": 2.7925,
+   "bRest": 7.1523,
+   "bForm": 0.3157,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 17279,
+    "gain": 0.031,
+    "fav": {
+     "n": 1855,
+     "ratio": 1.206,
+     "beat": 0.563,
+     "se": 0.012
+    },
+    "neutral": {
+     "n": 5406,
+     "ratio": 0.989,
+     "beat": 0.449,
+     "se": 0.007
+    },
+    "unfav": {
+     "n": 564,
+     "ratio": 0.808,
+     "beat": 0.301,
+     "se": 0.021
+    },
+    "form_only_fav": {
+     "n": 1240,
+     "ratio": 1.119,
+     "beat": 0.515,
+     "se": 0.014
+    },
+    "form_only_unfav": {
+     "n": 740,
+     "ratio": 0.839,
+     "beat": 0.316,
+     "se": 0.018
+    }
+   },
+   "minPrior": 10,
+   "minB": 2
+  },
+  "tpm": {
+   "use": true,
+   "fav": true,
+   "unfav": true,
+   "z": [
+    3.58,
+    6.28
+   ],
+   "k": 256,
+   "bTop": 1.3986,
+   "bRest": 3.1226,
+   "bForm": 0.1704,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 19974,
+    "gain": 0.0077,
+    "fav": {
+     "n": 1455,
+     "ratio": 1.141,
+     "beat": 0.469,
+     "se": 0.013
+    },
+    "neutral": {
+     "n": 7754,
+     "ratio": 0.974,
+     "beat": 0.418,
+     "se": 0.006
+    },
+    "unfav": {
+     "n": 742,
+     "ratio": 0.818,
+     "beat": 0.306,
+     "se": 0.018
+    },
+    "form_only_fav": {
+     "n": 662,
+     "ratio": 1.148,
+     "beat": 0.48,
+     "se": 0.019
+    },
+    "form_only_unfav": {
+     "n": 311,
+     "ratio": 0.832,
+     "beat": 0.315,
+     "se": 0.028
+    }
+   },
+   "minPrior": 10,
+   "minB": 1
+  },
+  "stl": {
+   "use": true,
+   "fav": true,
+   "unfav": false,
+   "z": [
+    3.27,
+    -0.08
+   ],
+   "k": 512,
+   "bTop": 2.7449,
+   "bRest": 3.9502,
+   "bForm": 0.0651,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 16268,
+    "gain": 0.0029,
+    "fav": {
+     "n": 416,
+     "ratio": 1.063,
+     "beat": 0.493,
+     "se": 0.025
+    },
+    "neutral": {
+     "n": 9197,
+     "ratio": 0.928,
+     "beat": 0.411,
+     "se": 0.005
+    },
+    "unfav": {
+     "n": 186,
+     "ratio": 0.725,
+     "beat": 0.414,
+     "se": 0.037
+    },
+    "form_only_fav": {
+     "n": 6
+    },
+    "form_only_unfav": {
+     "n": 0
+    }
+   },
+   "minPrior": 10,
+   "minB": 0.8
+  },
+  "blk": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    2.84,
+    1.6
+   ],
+   "k": 64,
+   "bTop": 0.9276,
+   "bRest": 0.9709,
+   "bForm": 0.1111,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 5423,
+    "gain": 0.0029,
+    "fav": {
+     "n": 699,
+     "ratio": 1.064,
+     "beat": 0.474,
+     "se": 0.019
+    },
+    "neutral": {
+     "n": 1583,
+     "ratio": 0.927,
+     "beat": 0.41,
+     "se": 0.013
+    },
+    "unfav": {
+     "n": 525,
+     "ratio": 0.773,
+     "beat": 0.371,
+     "se": 0.022
+    },
+    "form_only_fav": {
+     "n": 100,
+     "ratio": 1.026,
+     "beat": 0.48,
+     "se": 0.05
+    },
+    "form_only_unfav": {
+     "n": 50,
+     "ratio": 0.842,
+     "beat": 0.36,
+     "se": 0.071
+    }
+   },
+   "minPrior": 10,
+   "minB": 0.8
+  },
+  "pra": {
+   "use": true,
+   "fav": true,
+   "unfav": true,
+   "z": [
+    13.0,
+    7.8
+   ],
+   "k": 512,
+   "bTop": 2.4764,
+   "bRest": 7.1752,
+   "bForm": 0.3613,
+   "test": {
+    "seasons": [
+     2025,
+     2026
+    ],
+    "n": 20669,
+    "gain": 0.0462,
+    "fav": {
+     "n": 1075,
+     "ratio": 1.198,
+     "beat": 0.673,
+     "se": 0.015
+    },
+    "neutral": {
+     "n": 9090,
+     "ratio": 0.989,
+     "beat": 0.475,
+     "se": 0.005
+    },
+    "unfav": {
+     "n": 217,
+     "ratio": 0.748,
+     "beat": 0.244,
+     "se": 0.034
+    },
+    "form_only_fav": {
+     "n": 912,
+     "ratio": 1.184,
+     "beat": 0.646,
+     "se": 0.017
+    },
+    "form_only_unfav": {
+     "n": 464,
+     "ratio": 0.868,
+     "beat": 0.336,
+     "se": 0.023
+    }
+   },
+   "minPrior": 10,
+   "minB": 15
+  }
+ },
+ "nfl": {
+  "pyds": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    null,
+    null
+   ],
+   "k": 0,
+   "bTop": 0.0991,
+   "bRest": 0.1612,
+   "bForm": 0.2794,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 1690,
+    "gain": 0.006,
+    "fav": {
+     "n": 10
+    },
+    "neutral": {
+     "n": 1047,
+     "ratio": 0.951,
+     "beat": 0.456,
+     "se": 0.015
+    },
+    "unfav": {
+     "n": 3
+    },
+    "form_only_fav": {
+     "n": 18
+    },
+    "form_only_unfav": {
+     "n": 4
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "QB"
+   ],
+   "minB": 150
+  },
+  "ptd": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    0.83,
+    0.37
+   ],
+   "k": 512,
+   "bTop": 2.3783,
+   "bRest": 6.5496,
+   "bForm": 0.1703,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 1746,
+    "gain": 0.0009,
+    "fav": {
+     "n": 109,
+     "ratio": 1.099,
+     "beat": 0.477,
+     "se": 0.048
+    },
+    "neutral": {
+     "n": 825,
+     "ratio": 0.964,
+     "beat": 0.435,
+     "se": 0.017
+    },
+    "unfav": {
+     "n": 68,
+     "ratio": 0.96,
+     "beat": 0.412,
+     "se": 0.061
+    },
+    "form_only_fav": {
+     "n": 11
+    },
+    "form_only_unfav": {
+     "n": 7
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "QB"
+   ],
+   "minB": 0.5
+  },
+  "cmp": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    null,
+    null
+   ],
+   "k": 0,
+   "bTop": 0.1564,
+   "bRest": 0.1333,
+   "bForm": 0.4304,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 1750,
+    "gain": 0.0248,
+    "fav": {
+     "n": 2
+    },
+    "neutral": {
+     "n": 1167,
+     "ratio": 0.963,
+     "beat": 0.485,
+     "se": 0.015
+    },
+    "unfav": {
+     "n": 4
+    },
+    "form_only_fav": {
+     "n": 28
+    },
+    "form_only_unfav": {
+     "n": 5
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "QB"
+   ],
+   "minB": 12
+  },
+  "ryds": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    -0.1,
+    null
+   ],
+   "k": 0,
+   "bTop": 0.046,
+   "bRest": 0.0983,
+   "bForm": 0.3751,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 2507,
+    "gain": 0.0205,
+    "fav": {
+     "n": 50,
+     "ratio": 0.989,
+     "beat": 0.4,
+     "se": 0.071
+    },
+    "neutral": {
+     "n": 1142,
+     "ratio": 0.951,
+     "beat": 0.407,
+     "se": 0.015
+    },
+    "unfav": {
+     "n": 2
+    },
+    "form_only_fav": {
+     "n": 149,
+     "ratio": 1.261,
+     "beat": 0.57,
+     "se": 0.041
+    },
+    "form_only_unfav": {
+     "n": 92,
+     "ratio": 0.798,
+     "beat": 0.326,
+     "se": 0.052
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "RB"
+   ],
+   "minB": 30
+  },
+  "car": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    null,
+    null
+   ],
+   "k": 0,
+   "bTop": 0.0484,
+   "bRest": 0.0623,
+   "bForm": 0.5472,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 2573,
+    "gain": 0.0354,
+    "fav": {
+     "n": 16
+    },
+    "neutral": {
+     "n": 1080,
+     "ratio": 0.982,
+     "beat": 0.451,
+     "se": 0.015
+    },
+    "unfav": {
+     "n": 0
+    },
+    "form_only_fav": {
+     "n": 321,
+     "ratio": 1.188,
+     "beat": 0.576,
+     "se": 0.028
+    },
+    "form_only_unfav": {
+     "n": 183,
+     "ratio": 0.792,
+     "beat": 0.29,
+     "se": 0.037
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "RB"
+   ],
+   "minB": 7
+  },
+  "recyds": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    2.48,
+    null
+   ],
+   "k": 512,
+   "bTop": 4.7267,
+   "bRest": 5.693,
+   "bForm": 0.1585,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 5611,
+    "gain": 0.0032,
+    "fav": {
+     "n": 51,
+     "ratio": 1.107,
+     "beat": 0.569,
+     "se": 0.07
+    },
+    "neutral": {
+     "n": 3650,
+     "ratio": 0.923,
+     "beat": 0.396,
+     "se": 0.008
+    },
+    "unfav": {
+     "n": 17
+    },
+    "form_only_fav": {
+     "n": 16
+    },
+    "form_only_unfav": {
+     "n": 10
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "WR",
+    "TE"
+   ],
+   "minB": 30
+  },
+  "rec": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    null,
+    null
+   ],
+   "k": 512,
+   "bTop": 4.2844,
+   "bRest": 6.4052,
+   "bForm": 0.2414,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 5756,
+    "gain": 0.0091,
+    "fav": {
+     "n": 25
+    },
+    "neutral": {
+     "n": 3815,
+     "ratio": 0.945,
+     "beat": 0.415,
+     "se": 0.008
+    },
+    "unfav": {
+     "n": 5
+    },
+    "form_only_fav": {
+     "n": 26
+    },
+    "form_only_unfav": {
+     "n": 27
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "WR",
+    "TE"
+   ],
+   "minB": 2.5
+  },
+  "tgt": {
+   "use": false,
+   "fav": false,
+   "unfav": false,
+   "z": [
+    null,
+    null
+   ],
+   "k": 8,
+   "bTop": 0.1053,
+   "bRest": 0.1844,
+   "bForm": 0.3137,
+   "test": {
+    "seasons": [
+     2020,
+     2021,
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "n": 5554,
+    "gain": 0.0095,
+    "fav": {
+     "n": 11
+    },
+    "neutral": {
+     "n": 3339,
+     "ratio": 0.969,
+     "beat": 0.435,
+     "se": 0.009
+    },
+    "unfav": {
+     "n": 1
+    },
+    "form_only_fav": {
+     "n": 125,
+     "ratio": 1.171,
+     "beat": 0.616,
+     "se": 0.045
+    },
+    "form_only_unfav": {
+     "n": 76,
+     "ratio": 0.811,
+     "beat": 0.303,
+     "se": 0.057
+    }
+   },
+   "minPrior": 4,
+   "grps": [
+    "WR",
+    "TE"
+   ],
+   "minB": 4
+  }
+ },
+ "groups": {
+  "nba": "starter/bench x guard/forward/center",
+  "nfl": "QB, RB, WR, TE"
+ }
+}

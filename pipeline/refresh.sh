@@ -18,6 +18,7 @@ if [ ! -f "$CAL" ] || [ $(( $(date +%s) - $(stat -c %Y "$CAL") )) -gt 72000 ]; t
 fi
 python3 -I "$ROOT/pipeline/polymarket.py" "$ROOT/site" "$ROOT/pipeline/cache"
 node "$ROOT/pipeline/snapshot.js" "$ROOT/site" 10
+node "$ROOT/pipeline/matchups.js" "$ROOT/site"
 python3 -I - "$ROOT/site/data" <<'PY'
 import json, sys, datetime, pathlib
 d = pathlib.Path(sys.argv[1])

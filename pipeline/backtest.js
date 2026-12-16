@@ -55,6 +55,7 @@ function logit2(ev, xf) {
 const lg_ = p => { const c = Math.min(Math.max(p, 1e-4), 1 - 1e-4); return Math.log(c / (1 - c)); };
 const logloss = ev => mean(ev.map(e => -(e.y ? Math.log(Math.max(e.p, 1e-6)) : Math.log(Math.max(1 - e.p, 1e-6)))));
 
+const MMF = path.join(SITE, 'data', 'matchup_model.json'), MM = fs.existsSync(MMF) ? JSON.parse(fs.readFileSync(MMF)) : null;
 function run(lg) {
   const D = JSON.parse(fs.readFileSync(path.join(SITE, 'data', lg + '.json')));
   const H = PB.buildHist(lg, JSON.parse(fs.readFileSync(path.join(SITE, 'data', lg + '_hist.json'))));
@@ -69,6 +70,7 @@ function run(lg) {
     const todays = D.games.map((g, i) => [g, i]).filter(([g]) => g.d === day && (teamCounts[g.h] || 0) >= minTeamGames && (teamCounts[g.a] || 0) >= minTeamGames);
     if (!todays.length) return;
     const L = PB.prepare(D2);
+    if (MM) { L.mm = MM[lg]; L.mmMeta = MM; }
     tested++;
     // who sat in each game stands in for that day's injury report (the market knew it too)
     const sat = [];
@@ -101,7 +103,9 @@ function run(lg) {
         const a = Object.assign({}, row);
         if (lg === 'nba') { a.pra = a.pts + a.reb + a.ast; a.pr = a.pts + a.reb; a.pa = a.pts + a.ast; a.ra = a.reb + a.ast; a.stocks = a.stl + a.blk; const t = [a.pts, a.reb, a.ast, a.stl, a.blk].filter(x => x >= 10).length; a.fp = a.pts + 1.25 * a.reb + 1.5 * a.ast + 2 * a.stl + 2 * a.blk - 0.5 * a.tov + 0.5 * a.tpm + 1.5 * (t >= 2) + 3 * (t >= 3); }
         else { a.scrim = (a.ryds || 0) + (a.recyds || 0); a.tds = (a.rtd || 0) + (a.rectd || 0); a.kpts = 3 * (a.fgm || 0) + (a.xpm || 0); }
-        pr.stats.forEach(s => { const { D, steps, ...ing } = s; recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
+        const muUse = new Set(PB.matchupStats(L));
+        pr.stats.forEach(s => { const { D, steps, ...ing } = s; const m = muUse.has(s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
+          recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, mb: m ? m.boost : 0, mflag: m ? m.flag : null, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
       });
     });
   });
@@ -143,6 +147,26 @@ function run(lg) {
     const pl = logit2(evts(set, { b: bb, bw: best.bw, wPrev: best.wPrev }, bestCfg), e => lg_(e.p));
     return { b: +bb.toFixed(3), bw: best.bw, wPrev: best.wPrev, pa: +pl.a.toFixed(4), pc: +pl.c.toFixed(4) };
   };
+  // matchup confirmation: the five-season matchup model is a fixed hypothesis; on this season's walk-forward, fit the
+  // calibration on the first half with and without the matchup boost and compare on the second half. Adopt it into the
+  // projections for a stat only if it lowers the test log loss there by a real margin (0.001 or more).
+  out.matchup = { adopt: [], stats: {} };
+  if (MM) Object.entries(MM[lg]).forEach(([f, m]) => {
+    if (!m.use || !byStat[f]) return;
+    const rs = byStat[f], fit = rs.filter(r => r.day < split), test = rs.filter(r => r.day >= split);
+    const withM = set => set.map(r => Object.assign({}, r, { mates: r.mates * (1 + r.mb) }));
+    if (fit.length < 200 || test.length < 200) return;
+    const p0 = fitStat(fit), p1 = fitStat(withM(fit));
+    const e0 = evts(test, p0, bestCfg), e1 = evts(withM(test), p1, bestCfg);
+    const ll0 = logloss(e0), ll1 = logloss(e1);
+    const mae = (set, pf) => mean(set.map(r => Math.abs(PB.predict(r.s, bestCfg, Object.assign({ muOnly: 1 }, pf), r.mates).mu - r.actual)));
+    const flagged = test.filter(r => r.mflag), fav = flagged.filter(r => r.mflag === 'fav'), unf = flagged.filter(r => r.mflag === 'unfav');
+    const beat = set => set.length ? +(set.filter(r => r.actual > r.base).length / set.length).toFixed(3) : null;
+    out.matchup.stats[f] = { n: test.length, withBoost: test.filter(r => r.mb).length, ll0: +ll0.toFixed(5), ll1: +ll1.toFixed(5), mae0: +mae(test, p0).toFixed(3), mae1: +mae(withM(test), p1).toFixed(3),
+      fav: { n: fav.length, beat: beat(fav) }, unfav: { n: unf.length, beat: beat(unf) }, neutral: { n: test.length - flagged.length, beat: beat(test.filter(r => !r.mflag)) } };
+    if (ll1 < ll0 - 0.001) out.matchup.adopt.push(f);
+  });
+  out.matchup.adopt.forEach(f => byStat[f].forEach(r => { r.mates *= 1 + r.mb; }));
   // grade each stat at three different fit/test cut points; it must pass all three
   const cuts = [0.4, 0.5, 0.6].map(q => testDays[Math.floor(testDays.length * q)]);
   Object.entries(byStat).forEach(([f, rs]) => {
@@ -207,6 +231,7 @@ fs.writeFileSync(path.join(SITE, 'data', 'calibration.json'), JSON.stringify(res
 ['nba', 'nfl'].forEach(lg => {
   console.log('\n' + lg.toUpperCase(), 'dates', res[lg].first, '→', res[lg].last, 'split', res[lg].split, '\ncfg', JSON.stringify(res[lg].cfg), JSON.stringify(res[lg].cfgCheck));
   Object.entries(res[lg].stats).forEach(([f, s]) => console.log((s.pass ? 'PASS ' : 'fail ') + s.passes + '/3 ' + f.padEnd(8), 'n', String(s.test.n).padStart(5), 'ece', s.test.ece.toFixed(3), 'max', s.test.maxbin.toFixed(3), 'skill', s.test.skill, 'mae', s.test.mae, 'vs', s.test.maeSeasonAvg, 'b', s.b, 'bw', s.bw, 'wp', s.wPrev, 'platt', s.pa, s.pc));
+  if (res[lg].matchup) { console.log('matchup adopt', JSON.stringify(res[lg].matchup.adopt)); Object.entries(res[lg].matchup.stats).forEach(([f, m]) => console.log('  matchup', f, JSON.stringify(m))); }
   if (res[lg].team) console.log('team cuts', JSON.stringify(res[lg].team.cuts)), console.log('team win', JSON.stringify({ pass: res[lg].team.pass, n: res[lg].team.test.win.n, ece: res[lg].team.test.win.ece, skill: res[lg].team.test.win.skill, sd: res[lg].team.sdMargin }), 'total', JSON.stringify({ pass: res[lg].team.totPass, ece: res[lg].team.test.total.ece, sd: res[lg].team.sdTotal }));
   if (res[lg].market) console.log('market', JSON.stringify({ s: res[lg].market.s, pass: res[lg].market.pass, test: { n: res[lg].market.test.n, ece: res[lg].market.test.ece, skill: res[lg].market.test.skill }, fitEce: res[lg].market.fitGrade.ece }));
 });
