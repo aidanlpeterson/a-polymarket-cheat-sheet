@@ -1,0 +1,6 @@
+# regenerated on every refresh
+site/data/nba.json
+site/data/nfl.json
+site/data/injuries.json
+site/data/meta.json
+__pycache__/

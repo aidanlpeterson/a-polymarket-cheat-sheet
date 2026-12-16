@@ -1,0 +1,818 @@
+/* A-Polymarket Cheat Sheet: pages */
+'use strict';
+{
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const store = { get(k, d) { try { const v = localStorage.getItem('pb.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('pb.' + k, JSON.stringify(v)); } catch (e) { } } };
+  const fmtDate = (s, long) => new Date(s + 'T12:00:00Z').toLocaleDateString('en-US', long ? { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const sign = (v, d = 1) => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
+  const P = p => p == null ? '–' : p < 0.01 ? '<1%' : p > 0.99 ? '>99%' : Math.round(p * 100) + '%';
+  const ord = n => n == null ? '' : n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+  const fmt1 = v => v == null ? '–' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
+
+  const S = { lg: store.get('lg', 'nba'), L: {}, H: {}, hLoading: {}, split: { win: 'season', venue: 'all', rest: 'any' }, Q: {}, pageSplit: { win: 'season', venue: 'all', rest: 'any' }, tables: {}, selStat: {}, line: {}, facts: {}, factOff: {} };
+  const view = $('#view');
+
+
+  /* ---------- motion: bars grow from the left, percentages count up (off for reduced motion) ---------- */
+  const PC = p => p == null ? '–' : (p < 0.01 || p > 0.99) ? P(p) : '<span data-count="' + Math.round(p * 100) + '">' + P(p) + '</span>';
+  const RM = matchMedia('(prefers-reduced-motion: reduce)');
+  let queued = 0, qTimer = null;
+  function play(el) {
+    const delay = (queued++ % 14) * 45; clearTimeout(qTimer); qTimer = setTimeout(() => (queued = 0), 400);
+    setTimeout(() => {
+      if (el.classList.contains('gbar')) { el.classList.remove('pre'); return; }
+      const to = +el.dataset.count, t0 = performance.now(), dur = 650;
+      el.style.opacity = 1;
+      const step = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(to * e) + '%'; if (k < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    }, delay);
+  }
+  // anything that has entered (or already scrolled past) the screen plays, however fast you scroll
+  const pending = new Set();
+  let ticking = false;
+  function check() {
+    ticking = false;
+    const lim = innerHeight * 0.94;
+    pending.forEach(el => { if (!el.isConnected) { pending.delete(el); return; } if (el.getBoundingClientRect().top < lim) { pending.delete(el); play(el); } });
+  }
+  const schedule = () => { if (!ticking) { ticking = true; requestAnimationFrame(check); } };
+  addEventListener('scroll', schedule, { passive: true }); addEventListener('resize', schedule);
+  function animateIn(root) {
+    if (RM.matches) return;
+    root.querySelectorAll('[data-count]:not([data-anim]), .gbar:not([data-anim])').forEach(el => {
+      el.dataset.anim = '1';
+      if (el.classList.contains('gbar')) el.classList.add('pre'); else { el.style.opacity = 0; el.textContent = '0%'; }
+      pending.add(el);
+    });
+    schedule();
+  }
+  new MutationObserver(() => requestAnimationFrame(() => animateIn(view))).observe(view, { childList: true, subtree: true });
+
+  /* ---------- loading ---------- */
+  async function fetchJSON(url, onp) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(url + ' returned ' + res.status);
+    if (!res.body || !onp) return res.json();
+    const reader = res.body.getReader(); const chunks = []; let got = 0;
+    for (; ;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onp(got); }
+    const all = new Uint8Array(got); let o = 0; chunks.forEach(c => { all.set(c, o); o += c.length; });
+    return JSON.parse(new TextDecoder().decode(all));
+  }
+  async function loadLeague(lg, show) {
+    if (S.L[lg]) return S.L[lg];
+    if (!S.extra) S.extra = Promise.all([fetchJSON('data/injuries.json').catch(() => null), fetchJSON('data/calibration.json').catch(() => null), fetchJSON('data/meta.json').then(m => (S.meta = m)).catch(() => null)]);
+    if (!S['p' + lg]) S['p' + lg] = Promise.all([fetchJSON('data/' + lg + '.json', show ? n => { const el = $('#loadmsg'); if (el) el.textContent = 'Loading ' + lg.toUpperCase() + ' game logs, ' + (n / 1e6).toFixed(1) + ' MB'; } : null), S.extra])
+      .then(([d, [inj, cal]]) => { const L = PB.prepare(d); L.cal = cal && cal[lg]; if (L.cal && cal.value) L.cal.value = cal.value; if (inj && inj[lg]) { PB.setInjuries(L, inj[lg]); L.injChecked = inj[lg].checked; } return (S.L[lg] = L); });
+    return S['p' + lg];
+  }
+  async function loadHist(lg) {
+    if (S.H[lg]) return S.H[lg];
+    if (!S.hLoading[lg]) S.hLoading[lg] = fetchJSON('data/' + lg + '_hist.json', n => document.querySelectorAll('.histmsg').forEach(el => el.textContent = 'Loading career game logs, ' + (n / 1e6).toFixed(1) + ' of about 8 MB'))
+      .then(h => (S.H[lg] = PB.buildHist(lg, h)));
+    return S.hLoading[lg];
+  }
+  const injAgeH = L => L.injChecked ? (Date.now() - Date.parse(L.injChecked)) / 3600e3 : null;
+  function injCheckedText(L) {
+    const h = injAgeH(L); if (h == null) return 'No injury report loaded';
+    const when = new Date(L.injChecked).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return 'Injury report checked ' + (h < 1 ? 'under an hour ago' : Math.round(h) + (Math.round(h) === 1 ? ' hour' : ' hours') + ' ago') + ', ' + when + (h > 18 ? '. It may be out of date' : '');
+  }
+
+  // 'Updated N minutes ago', kept current while the page is open
+  function stampUpdated() {
+    let el = $('#updstat'); if (!el) { el = document.createElement('span'); el.id = 'updstat'; $('.status').prepend(el); }
+    if (!S.meta) { el.textContent = ''; return; }
+    const m = Math.round((Date.now() - Date.parse(S.meta.updated)) / 6e4);
+    el.textContent = 'Updated ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(S.meta.updated).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+  }
+  setInterval(stampUpdated, 60000);
+
+  /* ---------- routing ---------- */
+  function go(hash) { if (location.hash === '#' + hash) route(); else location.hash = hash; }
+  async function route() {
+    const h = (location.hash || '').slice(1) || S.lg;
+    const m = h.match(/^(nba|nfl)(?:-(matchups|locks|record|teams|players|team|player|game|accuracy))?(?:-(.+))?$/);
+    const lg = m ? m[1] : S.lg, page = m && m[2] || 'ask', id = m && m[3];
+    S.lg = lg; store.set('lg', lg);
+    document.querySelectorAll('[data-lg]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lg === lg));
+    document.querySelectorAll('nav a[data-page]').forEach(a => { a.href = '#' + lg + (a.dataset.page === 'ask' ? '' : '-' + a.dataset.page); a.toggleAttribute('aria-current', a.dataset.page === page || (a.dataset.page === 'teams' && page === 'team') || (a.dataset.page === 'players' && page === 'player') || (a.dataset.page === 'matchups' && page === 'game')); });
+    if (!S.L[lg]) view.innerHTML = '<p class="loading" id="loadmsg">Loading ' + lg.toUpperCase() + ' game logs</p>';
+    let L;
+    try { L = await loadLeague(lg, true); } catch (e) { view.innerHTML = '<section><h1 class="mast s">Not loaded</h1><p class="lede">The ' + lg.toUpperCase() + ' data file didn’t load (' + esc(e.message) + '). Reload the page to try again.</p></section>'; return; }
+    $('#asof').textContent = lg === 'nba' ? 'NBA 2026–27, games through ' + fmtDate(L.asof) : 'NFL 2026, through week ' + L.week + ', ' + fmtDate(L.asof);
+    $('#injstat').textContent = injCheckedText(L);
+    stampUpdated();
+    const other = lg === 'nba' ? 'nfl' : 'nba'; setTimeout(() => loadLeague(other).catch(() => { }), 1500);
+    ({ ask: () => renderAsk(L), matchups: () => renderGames(L), teams: () => renderTeams(L), players: () => renderPlayers(L), team: () => renderTeam(L, L.teamIndex.get(id)),
+      player: () => renderPlayer(L, L.pidIndex.get(id)), game: () => renderGame(L, +id), accuracy: () => renderAccuracy(L), record: () => renderRecord(L), locks: () => renderLocks(L) })[page]();
+    if (page !== 'ask') window.scrollTo(0, 0);
+    if (S.lastPage !== h) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); S.lastPage = h; }
+  }
+  const teamHref = (L, ti) => '#' + L.lg + '-team-' + L.teams[ti].a.toLowerCase();
+  const playerHref = (L, pi) => '#' + L.lg + '-player-' + L.pids[pi];
+  const teamLink = (L, ti, label) => '<a href="' + teamHref(L, ti) + '">' + esc(label || L.teams[ti].n) + '</a>';
+  const playerLink = (L, pi) => '<a href="' + playerHref(L, pi) + '">' + esc(L.players[pi].n) + '</a>';
+  const posOf = (L, pi) => PB.posOf(L, pi);
+
+  /* ---------- sortable tables ---------- */
+  function table(id, cols, rows, opt = {}) {
+    S.tables[id] = { cols, rows, opt, sk: null, sd: -1 };
+    return '<div class="scroll" id="tw-' + id + '">' + tableInner(id) + '</div>';
+  }
+  function tableInner(id) {
+    const T = S.tables[id];
+    const th = T.cols.map(c => '<th scope="col" class="' + (c.n ? 'n ' : '') + (c.cls || '') + '">' + (c.ns ? esc(c.l) : '<button type="button" data-sort="' + id + '" data-k="' + c.k + '"' + (T.sk === c.k ? ' aria-sort="' + (T.sd < 0 ? 'descending' : 'ascending') + '"' : '') + '>' + esc(c.l) + '</button>') + '</th>').join('');
+    const tb = T.rows.map(r => '<tr' + (r._cls ? ' class="' + r._cls + '"' : '') + '>' + T.cols.map(c => '<td class="' + (c.n ? 'n ' : '') + (c.cls || '') + '">' + (r['_' + c.k] ?? (c.f ? c.f(r[c.k], r) : esc(r[c.k] ?? '–'))) + '</td>').join('') + '</tr>').join('');
+    return '<table><thead><tr>' + th + '</tr></thead><tbody>' + (tb || '<tr><td colspan="' + T.cols.length + '" class="empty">' + esc(T.opt.empty || 'No games match this filter.') + '</td></tr>') + '</tbody></table>';
+  }
+  function sortTable(id, k) {
+    const T = S.tables[id]; if (!T) return;
+    if (T.sk === k) T.sd = -T.sd; else { T.sk = k; T.sd = typeof T.rows.find(r => r[k] != null)?.[k] === 'string' ? 1 : -1; }
+    const dir = T.sd;
+    T.rows.sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return typeof x === 'string' ? dir * x.localeCompare(y) : dir * (x - y); });
+    document.getElementById('tw-' + id).innerHTML = tableInner(id);
+    const b = document.querySelector('#tw-' + id + ' [data-k="' + k + '"]'); if (b) b.focus();
+  }
+  function splitBar(L, sp, scope) {
+    const seg = (name, opts, cur) => '<div class="seg" role="group" aria-label="' + name + '">' + opts.map(([v, l]) => '<button type="button" data-split="' + scope + '" data-key="' + name + '" data-v="' + v + '" aria-pressed="' + (cur === v) + '">' + l + '</button>').join('') + '</div>';
+    const wins = [['season', 'Season'], ['month', 'Last month'], ['l10', 'Last 10'], ['l5', 'Last 5']];
+    if (!wins.some(w => w[0] === sp.win)) wins.push([sp.win, 'Last ' + sp.win.slice(1)]);
+    return '<div class="splits">' + seg('win', wins, sp.win) + seg('venue', [['all', 'Home and away'], ['home', 'Home'], ['away', 'Away']], sp.venue) +
+      seg('rest', [['any', 'Any rest']].concat(L.C.rest.map(r => [r.id, r.label])), sp.rest) + '</div>';
+  }
+  const toc = (rows, cls = '') => '<ul class="toc ' + cls + '">' + rows.filter(Boolean).join('') + '</ul>';
+  const row = (lbl, num, det = '', href, cls = '') => '<li class="' + cls + '">' + (href ? '<a class="row" href="' + href + '">' : '<div class="row">') + '<span class="lbl">' + lbl + '</span><span class="num">' + num + '</span>' + (href ? '</a>' : '</div>') + (det ? '<div class="det">' + det + '</div>' : '') + '</li>';
+
+  /* ---------- ASK ---------- */
+  const EXAMPLES = {
+    nba: ['Which teams allow the most points to point guards?', 'Fewest rebounds allowed to centers last 10 games', 'Most 3-pointers made per game on the road', 'Teams with the most bench points last 5 games', 'Who averages the most assists on back-to-backs?'],
+    nfl: ['Top 5 teams that allow the least yards to slot receivers', 'Most fantasy points allowed to tight ends last 5 games', 'Which defenses blitz the most?', 'Most rushing yards allowed up the middle', 'Who has the most red-zone targets?'],
+  };
+  const defaultQ = lg => lg === 'nba' ? { league: 'nba', subject: 'teams', ctx: 'pos', pos: 'PG1', stat: 'pts', order: 'desc', limit: 10, mode: 'pg', v: 2 }
+    : { league: 'nfl', subject: 'teams', ctx: 'pos', pos: 'SLOT', stat: 'recyds', order: 'asc', limit: 10, mode: 'pg' };
+  function renderAsk(L) {
+    const lg = L.lg;
+    const Q = S.Q[lg] || (S.Q[lg] = store.get('q.' + lg, null) || defaultQ(lg));
+    // saved questions from before starting spots existed meant 'the starter at that position'
+    if (lg === 'nba' && !Q.v) { if (['PG', 'SG', 'SF', 'PF', 'C'].includes(Q.pos)) Q.pos += '1'; Q.v = 2; }
+    Q.split = Q.split || S.split;
+    view.innerHTML = '<section><h1 class="mast">Ask the<br>numbers</h1><form id="askf" role="search"><label for="q" class="vh">Ask a stats question</label>' +
+      '<input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="' + esc(EXAMPLES[lg][0]) + '" value="' + esc(S.lastText?.[lg] || '') + '"><button type="submit">Search</button></form>' +
+      '<p class="tries">' + EXAMPLES[lg].slice(1).map(e => '<button type="button" class="ex" data-ex="' + esc(e) + '">' + esc(e) + '</button>').join('') + '</p>' +
+      '<p class="note" id="parsenote" aria-live="polite"></p><div class="builder" id="builder"></div><div id="splitwrap"></div></section>' +
+      '<section class="cols inv"><div id="result" aria-live="polite"></div><aside><h2>Worth a look</h2><p class="small">The league’s biggest outliers right now, measured against the average team.</p><ul class="facts" id="factlist"></ul><button type="button" id="morefacts" class="ghost">Show others</button></aside></section>';
+    renderBuilder(L); renderResult(L); renderFacts(L);
+  }
+  function renderBuilder(L) {
+    const Q = S.Q[L.lg], C = L.C;
+    const sel = (id, opts, label) => '<label class="pick"><span class="vh">' + label + '</span><select id="' + id + '" data-b="' + id + '">' + opts + '</select></label>';
+    const op = (v, l, cur) => '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(l) + '</option>';
+    const pool = Q.subject === 'teams' && Q.ctx !== 'pos' ? C.team.filter(s => Q.ctx === 'own' || !s.own) : C.player.filter(s => !(Q.ctx === 'pos' && s.nov));
+    const groups = [...new Set(pool.map(s => s.g))];
+    const statOpts = groups.map(g => '<optgroup label="' + esc(g) + '">' + pool.filter(s => s.g === g).map(s => op(s.id, Q.ctx === 'allowed' && Q.subject === 'teams' ? (s.al || s.label + ' allowed') : s.label, Q.stat)).join('') + '</optgroup>').join('');
+    const posOpts = C.pos.map(p => op(p.id, Q.subject === 'teams' ? p.label : (p.id === 'ALL' ? 'all positions' : p.label), Q.pos || 'ALL')).join('');
+    let h = '<span>Rank</span>' + sel('b-subject', op('teams', C.name + ' teams', Q.subject) + op('players', C.name + ' players', Q.subject), 'Teams or players');
+    if (Q.subject === 'teams') {
+      h += '<span>by</span>' + sel('b-ctx', op('own', 'what they do', Q.ctx) + op('allowed', 'what they allow', Q.ctx) + op('pos', 'what they allow to', Q.ctx), 'Offense or defense');
+      if (Q.ctx === 'pos') h += sel('b-pos', posOpts, 'Position');
+      h += '<span>in</span>' + sel('b-stat', statOpts, 'Stat');
+    } else h += '<span>by</span>' + sel('b-stat', statOpts, 'Stat') + '<span>among</span>' + sel('b-pos', posOpts, 'Position') + '<span>on</span>' + sel('b-team', op('', 'any team', Q.team ?? '') + L.teams.map((t, i) => op(i, t.n, Q.team ?? '')).join(''), 'Team');
+    h += '<span>with the</span>' + sel('b-order', op('desc', 'most first', Q.order) + op('asc', 'fewest first', Q.order), 'Order') +
+      sel('b-mode', op('pg', 'per game', Q.mode) + op('tot', 'season totals', Q.mode) + (L.lg === 'nba' && Q.subject === 'players' ? op('p36', 'per 36 minutes', Q.mode) : ''), 'Per game or totals') +
+      '<span>showing</span>' + sel('b-limit', [5, 10, 15, 0].map(n => op(n, n ? 'top ' + n : 'everyone', Q.limit)).join(''), 'How many');
+    $('#builder').innerHTML = h;
+    $('#splitwrap').innerHTML = splitBar(L, Q.split, 'q');
+  }
+  function companions(L, Q) {
+    if (Q.subject === 'teams' && Q.ctx !== 'pos') { const s = L.stat.team.get(Q.stat); return L.C.team.filter(x => x.g === s.g && x.id !== s.id && !(Q.ctx === 'allowed' && x.own)).slice(0, 3).map(x => x.id); }
+    let base;
+    if (L.lg === 'nba') base = Q.subject === 'players' ? ['min', 'pts', 'reb', 'ast', 'tpm'] : ['pts', 'reb', 'ast', 'tpm', 'fp'];
+    else {
+      const p = Q.pos || '';
+      base = /QB/.test(p) ? ['pyds', 'ptd', 'int', 'ryds', 'ppr'] : /RB/.test(p) ? ['car', 'ryds', 'rec', 'tds', 'ppr'] : /K/.test(p) ? ['fgm', 'fga', 'xpm', 'kpts'] : /^(DL|LB|CB|S|DB)$/.test(p) ? ['tkl', 'dsk', 'dint', 'pd'] : /P$/.test(p) ? ['punts', 'pavg', 'in20']
+        : (/WR|TE|SLOT|OUT|FLEX/.test(p) || !p) ? ['tgt', 'rec', 'recyds', 'rectd', 'ppr'] : ['ppr'];
+      if (!p && Q.subject === 'players') { const g = L.stat.player.get(Q.stat).g; base = L.C.player.filter(s => s.g === g).map(s => s.id).concat(['ppr']); }
+    }
+    return base.filter(x => x !== Q.stat).slice(0, 3);
+  }
+  function renderResult(L) {
+    const Q = S.Q[L.lg];
+    store.set('q.' + L.lg, Q);
+    const res = PB.rank(L, Q);
+    const label = PB.statLabel(L, Q), sp = PB.splitText(L, Q.split);
+    let rows = Q.limit ? res.rows.slice(0, Q.limit) : res.rows;
+    const foc = Q.focus != null && Q.subject === 'teams' ? res.rows.find(r => r.id === Q.focus) : null;
+    if (foc && !rows.includes(foc)) rows = rows.concat([foc]);
+    const top = rows[0], st = res.stat, mode = Q.mode;
+    const posL = Q.ctx === 'pos' ? (L.pos.get(Q.pos) || {}).label : '';
+    const count = st.kind === 'avg' && !st.rate;
+    const most = Q.order === 'desc' ? (count ? 'the most' : 'the highest') : (count ? 'the fewest' : 'the lowest');
+    const unit = mode === 'pg' && count ? ' a game' : mode === 'p36' ? ' per 36' : '';
+    let head = 'No one qualifies yet';
+    if (top) {
+      const lab = label.charAt(0).toLowerCase() + label.slice(1);
+      const v = PB.fmt(st, top.v, mode) + unit;
+      if (Q.subject === 'teams' && Q.ctx === 'pos') head = top.name + ' allow ' + most + ' ' + L.stat.player.get(Q.stat).label.toLowerCase() + ' to ' + posL + ', ' + v;
+      else if (Q.subject === 'teams') head = top.name + (Q.ctx === 'allowed' && !st.al ? ' allow ' + most + ' ' + st.label.toLowerCase() : ' have ' + most + ' ' + lab) + ', ' + v;
+      else head = top.name + ' has ' + most + ' ' + lab + (Q.pos && Q.pos !== 'ALL' ? ' among ' + L.pos.get(Q.pos).label : '') + ', ' + v;
+      if (foc) head = foc.name + ', ' + PB.fmt(st, foc.v, mode) + unit + ': ' + ord(foc.rank) + ' in the ' + L.C.name;
+    }
+    const comp = companions(L, Q);
+    const cstat = id => Q.subject === 'teams' && Q.ctx !== 'pos' ? L.stat.team.get(id) : L.stat.player.get(id);
+    const pre = Q.ctx === 'allowed' ? 'o_' : '';
+    const href = r => r.kind === 'team' ? teamHref(L, r.id) : playerHref(L, r.id);
+    const vmax = Math.max(...res.rows.map(r => Math.abs(r.v)), 1e-9);
+    const tocRows = rows.map(r => row('<span class="rkn">' + r.rank + '</span>' + esc(r.name) + (r.kind === 'player' ? '<small class="tm"> ' + esc(r.short) + ' ' + esc(posOf(L, r.id)) + '</small>' : ''), PB.fmt(st, r.v, mode), '<span class="gbar"><i style="--w:' + (Math.abs(r.v) / vmax * 100).toFixed(1) + '%"></i></span>', href(r), foc && r === foc ? 'sel' : ''));
+    const cols = [{ k: 'rank', l: '#', n: 1, cls: 'rk' }, { k: 'name', l: Q.subject === 'teams' ? 'Team' : 'Player' }, { k: 'v', l: label, n: 1 }, { k: 'd', l: 'vs average', n: 1 }, { k: 'n', l: 'Games', n: 1 }]
+      .concat(comp.map(id => ({ k: 'c_' + id, l: (Q.ctx === 'allowed' && cstat(id).al) || cstat(id).label, n: 1 })));
+    const trs = res.rows.map(r => {
+      const o = { rank: r.rank, name: r.name, v: r.v, d: r.v - res.avg, n: r.n, _cls: foc && r === foc ? 'mark' : '' };
+      o._name = '<a href="' + href(r) + '">' + esc(r.name) + '</a>' + (r.kind === 'player' ? ' <span class="tm">' + esc(r.short) + '</span>' : '');
+      o._v = PB.fmt(st, r.v, mode); o._d = sign(r.v - res.avg, st.dec ?? 1);
+      comp.forEach(id => { const cs = cstat(id); const v = PB.statValue(cs, r.S, r.n, mode === 'p36' && cs.kind !== 'avg' ? 'pg' : mode, pre); o['c_' + id] = v; o['_c_' + id] = PB.fmt(cs, v, mode); });
+      return o;
+    });
+    const meta = [L.C.name + ' average ' + PB.fmt(st, res.avg, mode), sp.charAt(0).toUpperCase() + sp.slice(1), Q.subject === 'players' ? 'players with ' + res.minG + '+ games' : res.rows.length + ' teams'];
+    const note = Q.ctx === 'pos' || (Q.subject === 'players' && Q.pos && Q.pos !== 'ALL') ? posNoteFor(L, Q.pos) : '';
+    $('#result').innerHTML = '<h2 class="find">' + esc(head) + '</h2><p class="small">' + meta.map(esc).join('. ') + '.' + (note ? ' ' + esc(note) : '') + '</p>' +
+      (top ? toc(tocRows, 'm') + '<h3>Every ' + (Q.subject === 'teams' ? 'team' : 'qualifying player') + '</h3>' + table('rank', cols, trs) : '<p>Widen the window, or set home/away back to both.</p>');
+  }
+  function posNoteFor(L, pos) {
+    if (L.lg === 'nba' && /1$/.test(pos)) return 'One player per game: whoever filled that spot in the opposing starting five. ESPN marks starters but not their spots, so each lineup is slotted point guard to center by listed position, height and assist rate.';
+    if (L.lg === 'nba' && ['PG', 'SG', 'SF', 'PF', 'C'].includes(pos)) return 'Every player at this position who played, starters and bench added together.';
+    if (L.lg === 'nfl' && ['SLOT', 'OUT'].includes(pos)) return 'Slot and outside receivers come from each week’s depth chart.';
+    if (L.lg === 'nfl' && /\d$/.test(pos)) return 'WR1, RB1 and so on follow each week’s depth chart order.';
+    return '';
+  }
+  function renderFacts(L, shuffle) {
+    if (!S.facts[L.lg]) S.facts[L.lg] = PB.discover(L);
+    const all = S.facts[L.lg];
+    if (shuffle) S.factOff[L.lg] = ((S.factOff[L.lg] || 0) + 6) % Math.max(all.length, 1);
+    const off = S.factOff[L.lg] || 0, list = all.slice(off, off + 6).concat(off + 6 > all.length ? all.slice(0, off + 6 - all.length) : []);
+    $('#factlist').innerHTML = list.map(f => {
+      const Q = f.Q, st = f.stat, w = PB.splitText(L, Q.split);
+      const lead = Q.order === 'desc' ? (st.kind === 'avg' ? 'most' : 'highest') : (st.kind === 'avg' ? 'fewest' : 'lowest');
+      const what = Q.ctx === 'pos' ? st.label.toLowerCase() + ' allowed to ' + L.pos.get(Q.pos).label : Q.ctx === 'allowed' ? (st.al || st.label + ' allowed').toLowerCase() : st.label.toLowerCase();
+      return '<li><button type="button" class="fact" data-fact="' + all.indexOf(f) + '"><b>' + esc(PB.fmt(st, f.top.v, 'pg')) + '</b>' + esc(f.top.name + ', ' + what + ' ' + w + '. The ' + lead + ' in the ' + L.C.name + '; average ' + PB.fmt(st, f.avg, 'pg') + '.') + '</button></li>';
+    }).join('');
+  }
+
+  /* ---------- GAMES ---------- */
+  const restText = (L, r) => { const c = PB.restCat(L, r); if (!c || r >= 99) return ''; if (L.lg === 'nba') return c === 'b2b' ? 'back-to-back' : (r - 1) + (r - 1 === 1 ? ' day' : ' days') + ' rest'; return c === 'short' ? 'short week (' + r + ' days)' : c === 'long' ? r + ' days rest' : ''; };
+  const statusTag = (L, pi) => { const s = PB.status(L, pi); return s && s.st !== 'cleared' ? ' <span class="tag">' + esc(PB.STATUS[s.st]) + '</span>' : ''; };
+  const keyStats = PB.keyStats, projStats = PB.projStats, teamPlayers = PB.teamPlayers, avg = PB.avgStat;
+  const callsText = s => s.calls.map(c => c.t + '+ <b>' + PC(c.p) + '</b>').join('&emsp;');
+
+  const fmtTime = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  function renderGames(L) {
+    const H = S.H[L.lg], now = Date.now();
+    const all = L.next.map((g, i) => [g, i]);
+    const up = all.filter(([g]) => !g.t || Date.parse(g.t) > now), under = all.filter(([g]) => g.t && Date.parse(g.t) <= now);
+    const days = [...new Set(up.map(([g]) => g.d))];
+    const listed = ti => { const tp = new Set(teamPlayers(L, ti)); return ((L.inj && L.inj.byT.get(ti)) || []).filter(e => e.p != null && tp.has(e.p) && PB.status(L, e.p).st !== 'cleared').map(e => e.n + ' ' + PB.STATUS[PB.status(L, e.p).st].toLowerCase()); };
+    const gameRow = ([g, i]) => {
+      const O = PB.gameOdds(L, H, g), fav = O.win >= 0.5 ? g.h : g.a, pw = Math.max(O.win, 1 - O.win);
+      const out = listed(g.a).concat(listed(g.h));
+      const det = [g.t ? esc(fmtTime(g.t)) : '', 'Predicted total <b>' + O.total.toFixed(1) + '</b>',
+        L.lg === 'nfl' && g.sp != null ? 'Market ' + esc(L.teams[g.sp >= 0 ? g.h : g.a].a) + ' −' + Math.abs(g.sp).toFixed(1) + ', total ' + g.tot : '',
+        restText(L, g.ar) ? esc(L.teams[g.a].a + ' ' + restText(L, g.ar)) : '', restText(L, g.hr) ? esc(L.teams[g.h].a + ' ' + restText(L, g.hr)) : '',
+        out.length ? esc(out.slice(0, 4).join(', ') + (out.length > 4 ? ', ' + (out.length - 4) + ' more listed' : '')) : ''].filter(Boolean).map(x => '<span>' + x + '</span>').join('');
+      return row(esc(L.teams[g.a].nick + ' at ' + L.teams[g.h].nick), esc(L.teams[fav].a) + ' ' + PC(pw), det + '<span class="gbar"><i style="--w:' + (pw * 100).toFixed(1) + '%"></i><em style="left:50%"></em></span>', '#' + L.lg + '-game-' + i);
+    };
+    const todayLocal = new Date().toLocaleDateString('en-CA');
+    const title = L.lg === 'nfl' ? 'Week ' + (up[0]?.[0].wk || under[0]?.[0].wk || '') : days[0] === todayLocal ? 'Tonight' : 'Next<br>games';
+    view.innerHTML = '<section><h1 class="mast">' + title + '</h1><p class="lede">Each game’s favorite and win chance, the predicted total, and who is on the injury report. Open a game for every player’s predictions.</p>' +
+      '<div id="lastnight"></div>' + (H ? '' : '<p class="small histmsg">Loading career game logs</p>') + '</section>' +
+      days.map(d => '<section class="inv"><h2>' + fmtDate(d, true) + '</h2>' + toc(up.filter(([g]) => g.d === d).map(gameRow), 'm') + '</section>').join('') +
+      (under.length ? '<section><h2>Under way</h2><p class="small">Predictions for these games locked at tip-off; they’ll be graded on the Record page once final.</p>' + toc(under.map(gameRow), 'm') + '</section>' : '') +
+      (up.length || under.length ? '' : '<section><p class="lede">No upcoming games are on the schedule file.</p></section>') +
+      '<section id="shifts"></section>';
+    if (!H) { loadHist(L.lg).then(() => { if (/matchups$/.test(location.hash)) renderGames(L); }); }
+    else renderShifts(L, H, up.filter(([g]) => g.d === days[0]).map(([g]) => g));
+    lastNight(L);
+  }
+  // players whose prediction moved furthest from their season average, and why
+  function renderShifts(L, H, games) {
+    if (!games.length) return;
+    const out = [];
+    games.forEach(g => [g.a, g.h].forEach(ti => teamPlayers(L, ti).forEach(pi => {
+      if (PB.playChance(L, pi) < 0.5) return;
+      const f = L.lg === 'nba' ? 'pts' : PB.keyStats(L, pi)[1] || PB.keyStats(L, pi)[0];
+      const o = PB.playerOutlook(L, H, pi, g, [f]); if (!o.pr) return;
+      const s = o.pr.stats[0]; if (s.seasonAvg < (L.lg === 'nba' ? 8 : 15)) return;
+      out.push({ pi, g, s, d: s.proj - s.seasonAvg, why: o.gate.matesNote ? o.gate.matesNote.replace('Teammates out or doubtful: ', 'With ') : 'Recent form' });
+    })));
+    out.sort((a, b) => Math.abs(b.d) / b.s.seasonAvg - Math.abs(a.d) / a.s.seasonAvg);
+    const el = $('#shifts'); if (!el) return;
+    el.innerHTML = '<h2>Biggest shifts<br>' + (L.lg === 'nba' ? 'tonight' : 'this week') + '</h2><p class="small">Players whose prediction sits furthest from their season average for ' + fmtDate(games[0].d, true) + ', and why.</p>' +
+      toc(out.slice(0, 8).map(x => row(playerLink(L, x.pi) + '<small class="tm"> ' + esc(L.teams[L.players[x.pi].t].a) + '</small>', sign(x.d) + '<small>' + esc(L.stat.player.get(x.s.f).label.toLowerCase()) + '</small>',
+        '<span>Predicted ' + fmt1(x.s.proj) + ', season ' + fmt1(x.s.seasonAvg) + '</span><span>' + esc(x.why.split(';')[0]) + '</span>')), 'm');
+  }
+  async function lastNight(L) {
+    const led = await loadLedger(); const el = $('#lastnight'); if (!el) return;
+    const g = gradeLedger(L, led); if (!g.length) return;
+    const d = g[0].g.d, day = g.filter(r => r.g.d === d), T = tally(day);
+    const w = T.winners, c80 = T.calls.filter(c => c.p >= 0.65), c50 = T.calls.filter(c => c.p >= 0.35 && c.p < 0.65);
+    el.innerHTML = '<h3>Last results, ' + fmtDate(d, true) + '</h3>' + toc([
+      row('Winners picked', w.filter(x => x.hit).length + ' of ' + w.length, '', '#' + L.lg + '-record'),
+      row('80% calls hit', PC(mean(c80.map(x => x.hit))), '<span>' + c80.length + ' calls</span>'),
+      row('50% calls hit', PC(mean(c50.map(x => x.hit))), '<span>' + c50.length + ' calls</span>')], 'm') + '<p class="small"><a href="#' + L.lg + '-record">Full record, game by game</a></p>';
+  }
+  async function renderGame(L, gi) {
+    const g = L.next[gi];
+    if (!g) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That game isn’t on the schedule any more. <a href="#' + L.lg + '-matchups">See upcoming games</a>.</p></section>'; return; }
+    view.innerHTML = '<section><p class="loading histmsg">Loading career game logs</p></section>';
+    const H = await loadHist(L.lg);
+    if (!location.hash.endsWith('game-' + gi)) return;
+    const O = PB.gameOdds(L, H, g), c = L.cal || {};
+    const fav = O.win >= 0.5 ? g.h : g.a, dog = fav === g.h ? g.a : g.h, pf = Math.max(O.win, 1 - O.win);
+    const wr = O.winRel, tr = O.totRel;
+    const winNote = O.winSrc === 'market' ? 'From the market spread (' + esc(L.teams[g.sp >= 0 ? g.h : g.a].a) + ' −' + Math.abs(g.sp).toFixed(1) + '). Over ' + c.market.fitGames.toLocaleString() + ' games since 2005 this conversion was within ' + (c.market.fitGrade.ece * 100).toFixed(1) + ' points; this season within ' + (wr.ece * 100).toFixed(1) + '. Our own team model says ' + P(O.win >= 0.5 ? O.model : 1 - O.model) + '.'
+      : 'Team model: each offense’s scoring rate against the other defense, home court and rest, plus who may sit. In testing its win chances were within ' + (wr ? (wr.ece * 100).toFixed(1) : '–') + ' points on average over ' + (wr ? wr.n : '–') + ' games: a fair guide, not a precise one.';
+    const players = ti => teamPlayers(L, ti).map(pi => {
+      const o = PB.playerOutlook(L, H, pi, g, keyStats(L, pi));
+      if (!o.pr) return '';
+      const trs = o.pr.stats.map(s => ({ stat: L.stat.player.get(s.f).label, _proj: '<b>' + fmt1(s.proj) + '</b>', _calls: callsText(s), rel: s.rel.grade }));
+      return '<div class="pl"><h3>' + playerLink(L, pi) + statusTag(L, pi) + '<span class="small">plays ' + P(o.play) + '</span></h3>' + (o.gate.matesNote ? '<p class="small">' + esc(o.gate.matesNote) + '</p>' : '') +
+        table('p' + pi, [{ k: 'stat', l: 'Stat', ns: 1 }, { k: 'proj', l: 'Prediction', n: 1, ns: 1 }, { k: 'calls', l: 'Chance of at least, if he plays', ns: 1, cls: 'c' }, { k: 'rel', l: 'Reliability', ns: 1 }], trs) + '</div>';
+    }).join('');
+    const injTable = ti => {
+      const list = ((L.inj && L.inj.byT.get(ti)) || []).map(e => Object.assign({}, e, e.p != null ? PB.status(L, e.p) : {})).filter(e => e.st !== 'cleared');
+      if (!list.length) return '<p class="small">No one listed.</p>';
+      return table('inj' + ti, [{ k: 'n', l: 'Player' }, { k: 'st', l: 'Status' }, { k: 'pl', l: 'Plays', n: 1 }, { k: 'note', l: 'Latest note', ns: 1 }],
+        list.sort((a, b) => (PB.PLAY[a.st] ?? 1) - (PB.PLAY[b.st] ?? 1)).map(e => ({ n: e.n, _n: e.p != null ? playerLink(L, e.p) : esc(e.n), st: PB.STATUS[e.st], pl: PB.PLAY[e.st], _pl: P(PB.PLAY[e.st]), _note: esc((e.inj ? e.inj + '. ' : '') + e.note) })));
+    };
+    view.innerHTML = '<section><p class="crumb"><a href="#' + L.lg + '-matchups">All games</a></p><h1 class="mast s">' + esc(L.teams[g.a].nick) + '<br>at ' + esc(L.teams[g.h].nick) + '</h1>' +
+      '<p class="lede">' + fmtDate(g.d, true) + (g.time && g.time !== 'undefined' ? ', ' + esc(g.time) + ' ET' : '') + (restText(L, g.ar) || restText(L, g.hr) ? '. ' + esc([restText(L, g.ar) ? L.teams[g.a].nick + ' on ' + restText(L, g.ar) : '', restText(L, g.hr) ? L.teams[g.h].nick + ' on ' + restText(L, g.hr) : ''].filter(Boolean).join('; ')) : '') + '.</p>' +
+      toc([row(esc(L.teams[fav].nick) + ' win', PC(pf), '<span>' + winNote + '</span><span class="gbar"><i style="--w:' + (pf * 100).toFixed(1) + '%"></i><em style="left:50%"></em></span>'), row(esc(L.teams[dog].nick) + ' win', PC(1 - pf)),
+        row('Predicted margin', esc(L.teams[O.margin >= 0 ? g.h : g.a].a) + ' by ' + Math.abs(O.margin).toFixed(1)),
+        row('Predicted total', O.total.toFixed(1), '<span>' + (tr ? 'Over/under chances from this total were within ' + (tr.ece * 100).toFixed(1) + ' points in testing (' + tr.n + ' lines).' : '') + (L.lg === 'nfl' && g.tot != null ? ' Market total ' + g.tot + '.' : '') + '</span>')]) +
+      '<form class="line" id="totform" data-gi="' + gi + '"><label for="totline">Total line</label><input id="totline" type="number" step="0.5" inputmode="decimal" value="' + (L.lg === 'nfl' && g.tot != null ? g.tot : Math.round(O.total) + 0.5) + '"><output></output></form>' +
+      (O.notes.length ? '<p class="small">Priced in: ' + esc(O.notes.join('; ')) + '.</p>' : '') + '</section>' +
+      '<section class="inv"><h2>Players</h2><p class="small">Everyone with a role gets a prediction, including players on the injury report. “Plays” is the chance he plays; the percentages are his chance of reaching each number if he does. Reliability is how close that stat’s percentages came to reality in testing: High, Good, Fair or Rough.</p>' +
+      '<div class="two"><div><h3>' + teamLink(L, g.a) + '</h3>' + players(g.a) + '</div><div><h3>' + teamLink(L, g.h) + '</h3>' + players(g.h) + '</div></div></section>' +
+      '<section><h2>Injury report</h2><p class="small">' + esc(injCheckedText(L)) + '. Chance of playing by status is measured from ten seasons of NFL reports' + (L.lg === 'nba' ? '; the NBA has no report history in this data, so it uses the same rates' : '') + '.</p><div class="two"><div><h3>' + teamLink(L, g.a) + '</h3>' + injTable(g.a) + '</div><div><h3>' + teamLink(L, g.h) + '</h3>' + injTable(g.h) + '</div></div></section>';
+    totUpdate(L, $('#totline'));
+  }
+  function totUpdate(L, el) {
+    if (!el) return;
+    const g = L.next[+el.closest('form').dataset.gi], v = parseFloat(el.value); if (!isFinite(v)) return;
+    const po = PB.gameOdds(L, S.H[S.lg], g).pOverTotal(v);
+    el.closest('form').querySelector('output').innerHTML = '<b>' + P(po) + '</b> over&emsp;<b>' + P(1 - po) + '</b> under';
+  }
+
+  /* ---------- TEAMS ---------- */
+  function record(L, rows) { const w = rows.reduce((a, r) => a + (r.w === 1 ? 1 : 0), 0), t = rows.filter(r => r.w === 0.5).length; return w + '–' + (rows.length - w - t) + (t ? '–' + t : ''); }
+  function renderTeams(L) {
+    const rows = L.teams.map((t, i) => {
+      const R = L.teamRows[i], n = R.length || 1;
+      const o = { i, name: t.n, _name: teamLink(L, i), w: R.reduce((a, r) => a + r.w, 0) / n * 100, rec: record(L, R), home: record(L, R.filter(r => r.h)), away: record(L, R.filter(r => !r.h)), l10: record(L, R.slice(-10)),
+        pts: R.reduce((a, r) => a + r.pts, 0) / n, opp: R.reduce((a, r) => a + r.o_pts, 0) / n };
+      o.mar = o.pts - o.opp;
+      if (L.lg === 'nfl') { const aw = R.reduce((a, r) => a + r.atsw, 0), al = R.reduce((a, r) => a + r.atsl, 0), ov = R.reduce((a, r) => a + r.ovr, 0), un = R.reduce((a, r) => a + r.und, 0); o.ats = aw + '–' + al; o.ou = ov + '–' + un; }
+      return o;
+    }).sort((a, b) => b.w - a.w || b.mar - a.mar);
+    const cols = [{ k: 'name', l: 'Team' }, { k: 'rec', l: 'Record', ns: 1 }, { k: 'w', l: 'Win %', n: 1, f: v => v.toFixed(0) + '%' }, { k: 'home', l: 'Home', ns: 1 }, { k: 'away', l: 'Away', ns: 1 }, { k: 'l10', l: 'Last 10', ns: 1 },
+      { k: 'pts', l: 'Points', n: 1, f: v => v.toFixed(1) }, { k: 'opp', l: 'Allowed', n: 1, f: v => v.toFixed(1) }, { k: 'mar', l: 'Margin', n: 1, f: v => sign(v) }]
+      .concat(L.lg === 'nfl' ? [{ k: 'ats', l: 'vs spread', ns: 1 }, { k: 'ou', l: 'Over–under', ns: 1 }] : []);
+    view.innerHTML = '<section><h1 class="mast">Teams</h1>' + toc(rows.slice(0, 6).map(r => row(esc(r.name), r.rec, '', teamHref(L, r.i))), 'm') + '</section><section class="inv"><h2>All ' + L.teams.length + '</h2>' + table('teams', cols, rows) + '</section>';
+  }
+  function teamAll(L, sp) {
+    const fields = L.teamFields.flatMap(f => [f, 'o_' + f]);
+    return L.teams.map((t, ti) => { const rows = PB.applySplit(L, L.teamRows[ti], sp); return { S: PB.sumRows(rows, fields), n: rows.length }; });
+  }
+  const rankAmong = (vals, ti, desc = true) => { const v = vals[ti]; if (v == null) return null; return 1 + vals.filter(x => x != null && (desc ? x > v + 1e-9 : x < v - 1e-9)).length; };
+  function renderTeam(L, ti) {
+    if (ti == null) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That team isn’t in the ' + L.C.name + ' data. <a href="#' + L.lg + '-teams">See all teams</a>.</p></section>'; return; }
+    const t = L.teams[ti], R = L.teamRows[ti], sp = S.pageSplit;
+    const next = L.next.map((g, i) => [g, i]).find(([g]) => g.h === ti || g.a === ti);
+    const T = teamAll(L, sp), cur = T[ti];
+    const fields = L.teamFields.flatMap(f => [f, 'o_' + f]);
+    const splits = [['Season', { win: 'season' }], ['Last month', { win: 'month' }], ['Last 10', { win: 'l10' }], ['Last 5', { win: 'l5' }], ['Home', { venue: 'home' }], ['Away', { venue: 'away' }]].concat(L.C.rest.map(r => [r.label, { rest: r.id }]));
+    const keys = L.lg === 'nba' ? [['pts', ''], ['pts', 'o_'], ['margin', ''], ['ortg', ''], ['ortg', 'o_'], ['poss', ''], ['tpp', ''], ['tpp', 'o_'], ['reb', ''], ['ast', ''], ['tov', '']]
+      : [['pts', ''], ['pts', 'o_'], ['margin', ''], ['yds', ''], ['yds', 'o_'], ['pyds', 'o_'], ['ryds', 'o_'], ['to', ''], ['to', 'o_'], ['d3p', ''], ['ats', '']];
+    const spRows = splits.map(([lab, o]) => {
+      const rows = PB.applySplit(L, R, Object.assign({ win: 'season', venue: 'all', rest: 'any' }, o)), Sx = PB.sumRows(rows, fields);
+      const r = { split: lab, rec: record(L, rows) };
+      keys.forEach(([id, pre]) => { const st = L.stat.team.get(id); const v = PB.statValue(st, Sx, rows.length, 'pg', pre); r[pre + id] = v; r['_' + pre + id] = PB.fmt(st, v); });
+      return r;
+    });
+    const spCols = [{ k: 'split', l: 'Split', ns: 1 }, { k: 'rec', l: 'Record', ns: 1 }].concat(keys.map(([id, pre]) => { const st = L.stat.team.get(id); return { k: pre + id, l: pre ? (st.al || st.label + ' allowed') : st.label, n: 1 }; }));
+    const posIds = L.lg === 'nba' ? ['PG1', 'SG1', 'SF1', 'PF1', 'C1', 'BN'] : ['QB', 'RB', 'RB1', 'WR', 'WR1', 'WR2', 'WR3', 'SLOT', 'OUT', 'TE', 'K', 'DL', 'LB', 'CB', 'S'];
+    const gridStats = id => L.lg === 'nba' ? ['pts', 'reb', 'ast', 'tpm', 'pra', 'fgp', 'fp'] : ({ QB: ['pyds', 'ptd', 'int', 'ryds', 'ppr'], RB: ['car', 'ryds', 'rec', 'recyds', 'tds', 'ppr'], RB1: ['car', 'ryds', 'rec', 'recyds', 'tds', 'ppr'], K: ['fgm', 'fga', 'xpm', 'kpts'], DL: ['tkl', 'dsk', 'qbh'], LB: ['tkl', 'dsk', 'qbh'], CB: ['tkl', 'dint', 'pd'], S: ['tkl', 'dint', 'pd'] })[id] || ['tgt', 'rec', 'recyds', 'rectd', 'ppr'];
+    const grid = posIds.map(pid => { const pl = L.pos.get(pid).label; return '<h3>' + esc(pl.charAt(0).toUpperCase() + pl.slice(1)) + '</h3><div class="grid">' + gridStats(pid).map(sid => {
+      const res = PB.rank(L, { subject: 'teams', ctx: 'pos', pos: pid, stat: sid, split: sp, order: 'desc', mode: 'pg' });
+      const me = res.rows.find(r => r.id === ti); if (!me) return '';
+      return '<div class="cell' + (me.rank <= 5 ? ' on' : '') + '"><span>' + esc(res.stat.label) + '</span><b>' + PB.fmt(res.stat, me.v) + '</b><span>' + ord(me.rank) + ' most</span></div>';
+    }).join('') + '</div>'; }).join('');
+    const every = pre => L.C.team.filter(s => !(pre && s.own)).map(st => {
+      const vals = T.map(x => PB.statValue(st, x.S, x.n, 'pg', pre)), good = (st.good || 1) * (pre ? -1 : 1);
+      const lv = vals.filter(v => v != null), la = lv.reduce((a, v) => a + v, 0) / (lv.length || 1);
+      return { stat: pre ? (st.al || st.label + ' allowed') : st.label, v: vals[ti], _v: PB.fmt(st, vals[ti]), lg: la, _lg: PB.fmt(st, la), rk: rankAmong(vals, ti, good > 0), _rk: ord(rankAmong(vals, ti, good > 0)) };
+    });
+    const evCols = [{ k: 'stat', l: 'Stat' }, { k: 'v', l: 'Value', n: 1 }, { k: 'lg', l: 'League', n: 1 }, { k: 'rk', l: 'Rank', n: 1 }];
+    const swRows = PB.swings(L, ti).slice(0, 8).map(x => ({ stat: x.label + ' over ' + PB.fmt(x.s, x.med), hi: x.hi[0] / x.hi[1], _hi: x.hi[0] + '–' + (x.hi[1] - x.hi[0]), lo: x.lo[0] / x.lo[1], _lo: x.lo[0] + '–' + (x.lo[1] - x.lo[0]) }));
+    const logCols = [{ k: 'dn', l: 'Date' }, { k: 'opp', l: 'Opponent' }, { k: 'res', l: 'Result', ns: 1 }].concat((L.lg === 'nba' ? ['pts', 'reb', 'ast', 'tpm', 'tov'] : ['pts', 'yds', 'pyds', 'ryds', 'to']).map(f => ({ k: f, l: L.stat.team.get(f).label, n: 1 })));
+    const logRows = R.slice().reverse().map(r => ({ dn: r.dn, _dn: fmtDate(L.games[r.g].d), opp: L.teams[r.o].n, _opp: (r.h ? 'vs ' : 'at ') + teamLink(L, r.o, L.teams[r.o].a), _res: (r.w === 1 ? 'W ' : r.w === 0.5 ? 'T ' : 'L ') + r.pts + '–' + r.o_pts, pts: r.pts, yds: r.yds, pyds: r.pyds, ryds: r.ryds, to: r.to, reb: r.reb, ast: r.ast, tpm: r.tpm, tov: r.tov }));
+    const rk = L.lg === 'nba' ? ['min', 'pts', 'reb', 'ast', 'tpm'] : ['pyds', 'ryds', 'rec', 'recyds', 'tds', 'tkl', 'ppr'];
+    const roster = L.players.map((p, i) => i).filter(i => L.players[i].t === ti && L.playerRows[i].length).map(i => {
+      const rows = L.playerRows[i].filter(r => r.t === ti), n = rows.length || 1; const o = { name: L.players[i].n, _name: playerLink(L, i) + statusTag(L, i), pos: posOf(L, i), g: rows.length };
+      rk.forEach(f => { o[f] = rows.reduce((a, r) => a + (r[f] || 0), 0) / n; o['_' + f] = o[f].toFixed(1); }); return o;
+    }).filter(o => L.lg === 'nba' || rk.some(f => o[f] >= 0.5)).sort((a, b) => (L.lg === 'nba' ? b.min - a.min : b.ppr - a.ppr || b.tkl - a.tkl));
+    const inj = ((L.inj && L.inj.byT.get(ti)) || []).map(e => Object.assign({}, e, e.p != null ? PB.status(L, e.p) : {})).filter(e => e.st !== 'cleared');
+    const nx = next && next[0];
+    const city = t.loc || t.n.replace(' ' + t.nick, '');
+    view.innerHTML = '<section><p class="crumb"><a href="#' + L.lg + '-teams">All teams</a></p><h1 class="mast s">' + esc(city) + '<br>' + esc(t.nick) + '</h1>' +
+      toc([row('Record', record(L, R)), row('Point margin', sign((cur.S.pts - cur.S.o_pts) / Math.max(cur.n, 1)), '<span>' + esc(PB.splitText(L, sp)) + '</span>'),
+        nx ? row('Next, ' + (nx.h === ti ? 'vs ' : 'at ') + esc(L.teams[nx.h === ti ? nx.a : nx.h].nick), fmtDate(nx.d), '', '#' + L.lg + '-game-' + next[1]) : ''], 'm') +
+      '<div id="splitwrap">' + splitBar(L, sp, 'page') + '</div></section>' +
+      '<section><h2>Injury report</h2><p class="small">' + esc(injCheckedText(L)) + '.</p>' + (inj.length ? toc(inj.sort((a, b) => (PB.PLAY[a.st] ?? 1) - (PB.PLAY[b.st] ?? 1)).map(e => row(e.p != null ? playerLink(L, e.p) : esc(e.n), esc(PB.STATUS[e.st]), '<span>Plays ' + P(PB.PLAY[e.st]) + '</span><span>' + esc((e.inj ? e.inj + '. ' : '') + e.note) + '</span>')), 'm') : '<p class="lede">No one listed.</p>') + '</section>' +
+      '<section class="inv"><h2>What they allow<br>to each position</h2><p class="small">Per game, ' + esc(PB.splitText(L, sp)) + '. Ranked 1st means they allow the most. Filled boxes are top-five soft spots.</p>' + grid + '</section>' +
+      '<section><h2>Splits</h2>' + table('tsp', spCols, spRows) + '</section>' +
+      '<section><h2>What decides<br>their games</h2><p class="small">Their record when a stat lands above its median game, against when it doesn’t.</p>' + (swRows.length ? table('sw', [{ k: 'stat', l: 'When', ns: 1 }, { k: 'hi', l: 'Record', n: 1 }, { k: 'lo', l: 'Otherwise', n: 1 }], swRows) : '<p>Needs six games.</p>') + '</section>' +
+      '<section class="inv"><h2>Every stat</h2><div class="two"><div><h3>Offense and team</h3>' + table('ev1', evCols, every('')) + '</div><div><h3>Allowed</h3>' + table('ev2', evCols, every('o_')) + '</div></div></section>' +
+      '<section><h2>Players</h2>' + table('roster', [{ k: 'name', l: 'Player' }, { k: 'pos', l: 'Pos' }, { k: 'g', l: 'Games', n: 1 }].concat(rk.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), roster) + '</section>' +
+      '<section class="inv"><h2>Game log</h2>' + table('tlog', logCols, logRows) + '</section>';
+  }
+
+  /* ---------- PLAYERS ---------- */
+  function renderPlayers(L) {
+    const f = S.pf || (S.pf = { q: '', pos: 'ALL', team: '' });
+    view.innerHTML = '<section><h1 class="mast">Players</h1><form class="filters" id="pform"><label>Name<input id="pq" type="search" value="' + esc(f.q) + '" placeholder="Search by name" autocomplete="off"></label>' +
+      '<label>Position<select id="ppos">' + L.C.pos.map(p => '<option value="' + p.id + '"' + (f.pos === p.id ? ' selected' : '') + '>' + esc(p.id === 'ALL' ? 'All positions' : p.label) + '</option>').join('') + '</select></label>' +
+      '<label>Team<select id="pteam"><option value="">All teams</option>' + L.teams.map((t, i) => '<option value="' + i + '"' + (String(f.team) === String(i) ? ' selected' : '') + '>' + esc(t.n) + '</option>').join('') + '</select></label></form></section><section class="inv"><div id="plist"></div></section>';
+    listPlayers(L);
+  }
+  function listPlayers(L) {
+    const f = S.pf, q = f.q.toLowerCase().trim(), pos = f.pos !== 'ALL' ? L.pos.get(f.pos) : null;
+    const keys = L.lg === 'nba' ? ['min', 'pts', 'reb', 'ast', 'tpm', 'pra'] : ['pyds', 'ryds', 'rec', 'recyds', 'tds', 'tkl', 'ppr'];
+    let rows = L.players.map((p, i) => i).filter(i => L.playerRows[i].length && (!q || L.players[i].n.toLowerCase().includes(q)) && (f.team === '' || L.players[i].t === +f.team) && (!pos || L.playerRows[i].some(r => pos.m(r, L.players))))
+      .map(i => { const rows = L.playerRows[i], n = rows.length, o = { name: L.players[i].n, _name: playerLink(L, i) + statusTag(L, i), team: L.teams[L.players[i].t].a, pos: posOf(L, i), g: n }; keys.forEach(k => { o[k] = rows.reduce((a, r) => a + (r[k] || 0), 0) / n; o['_' + k] = o[k].toFixed(1); }); o.sv = L.lg === 'nba' ? o.min : o.ppr + o.tkl; return o; })
+      .sort((a, b) => b.sv - a.sv);
+    const total = rows.length; rows = rows.slice(0, 150);
+    $('#plist').innerHTML = '<p class="small">' + total + ' players' + (total > 150 ? ', showing the 150 with the biggest roles' : '') + '. Per-game averages this season.</p>' +
+      table('plist', [{ k: 'name', l: 'Player' }, { k: 'team', l: 'Team' }, { k: 'pos', l: 'Pos' }, { k: 'g', l: 'Games', n: 1 }].concat(keys.map(k => ({ k, l: L.stat.player.get(k).label, n: 1 }))), rows, { empty: 'No players match. Clear the name or pick another team.' });
+  }
+
+  async function renderPlayer(L, pi) {
+    if (pi == null) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That player isn’t in the ' + L.C.name + ' data. <a href="#' + L.lg + '-players">Search players</a>.</p></section>'; return; }
+    const p = L.players[pi], rows = L.playerRows[pi];
+    const ids = projStats(L, pi);
+    const next = L.next.map((g, i) => [g, i]).find(([g]) => g.h === p.t || g.a === p.t);
+    const ht = p.ht ? Math.floor(p.ht / 12) + '′' + (p.ht % 12) + '″' : '';
+    const nm = p.n.split(' '), first = nm.length > 1 ? nm.slice(0, -1).join(' ') : '', last = nm[nm.length - 1];
+    const splits = [['Season', { win: 'season' }], ['Last month', { win: 'month' }], ['Last 10', { win: 'l10' }], ['Last 5', { win: 'l5' }], ['Home', { venue: 'home' }], ['Away', { venue: 'away' }]].concat(L.C.rest.map(r => [r.label, { rest: r.id }]));
+    const spIds = ids.filter(f => L.stat.player.has(f)).slice(0, L.lg === 'nba' ? 12 : 10);
+    const spRows = splits.map(([lab, o]) => { const rr = PB.applySplit(L, rows, Object.assign({ win: 'season', venue: 'all', rest: 'any' }, o)); const n = rr.length; const r = { split: lab, g: n }; spIds.forEach(f => { r[f] = n ? rr.reduce((a, x) => a + (x[f] || 0), 0) / n : null; r['_' + f] = r[f] == null ? '–' : r[f].toFixed(1); }); return r; });
+    const logIds = spIds.slice(0, L.lg === 'nba' ? 10 : 8);
+    const logRows = rows.slice().reverse().map(r => { const g = L.games[r.g]; const o = { dn: r.dn, _dn: fmtDate(g.d), opp: L.teams[r.o].a, _opp: (r.h ? 'vs ' : 'at ') + teamLink(L, r.o, L.teams[r.o].a) }; logIds.forEach(f => { o[f] = r[f] || 0; o['_' + f] = String(Math.round((r[f] || 0) * 10) / 10); }); return o; });
+    view.innerHTML = '<section><p class="crumb">' + teamLink(L, p.t) + '</p><h1 class="mast s">' + (first ? esc(first) + '<br>' : '') + esc(last) + '</h1>' +
+      '<p class="lede">' + esc([posOf(L, pi), p.j ? '#' + p.j : '', ht, p.wt ? p.wt + ' lb' : '', p.exp ? p.exp + (p.exp === 1 ? ' year' : ' years') + ' in the league' : ''].filter(Boolean).join(', ')) + '. ' + rows.length + ' games this season.</p></section>' +
+      '<section id="projsec" class="inv">' + (next ? '<p class="loading histmsg">Loading career game logs</p>' : '<h2>Next game</h2><p class="lede">No upcoming game on the schedule file.</p>') + '</section>' +
+      '<section><h2>Splits</h2>' + table('psp', [{ k: 'split', l: 'Split', ns: 1 }, { k: 'g', l: 'Games', n: 1 }].concat(spIds.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), spRows) + '</section>' +
+      '<section id="impact"></section>' +
+      '<section class="inv"><h2>Game log</h2>' + table('plog', [{ k: 'dn', l: 'Date' }, { k: 'opp', l: 'Opponent' }].concat(logIds.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), logRows) + '</section>';
+    renderImpact(L, pi);
+    if (!next) return;
+    const H = await loadHist(L.lg);
+    if (!location.hash.endsWith('player-' + L.pids[pi])) return;
+    renderProjection(L, H, pi, next[0], next[1]);
+  }
+  function renderImpact(L, pi) {
+    const rows = L.playerRows[pi].filter(r => r.t === L.players[pi].t);
+    const tr = new Map(L.teamRows[L.players[pi].t].map(r => [r.g, r]));
+    const ids = L.lg === 'nba' ? ['pts', 'reb', 'ast', 'tpm', 'stl', 'tov', 'min'] : projStats(L, pi).slice(0, 6);
+    if (rows.length < 6) { $('#impact').innerHTML = ''; return; }
+    const out = ids.map(f => {
+      const a = rows.reduce((s, r) => s + (r[f] || 0), 0) / rows.length;
+      const hi = rows.filter(r => (r[f] || 0) > a), lo = rows.filter(r => (r[f] || 0) <= a);
+      const w = arr => arr.reduce((s, r) => s + (tr.get(r.g)?.w === 1 ? 1 : 0), 0);
+      return { stat: L.stat.player.get(f).label + ' over ' + a.toFixed(1), hi: hi.length ? w(hi) / hi.length : null, _hi: w(hi) + '–' + (hi.length - w(hi)), lo: lo.length ? w(lo) / lo.length : null, _lo: w(lo) + '–' + (lo.length - w(lo)) };
+    });
+    $('#impact').innerHTML = '<h2>His numbers<br>and the result</h2><p class="small">His team’s record when he beats his season average in each stat, against when he doesn’t.</p>' + table('imp', [{ k: 'stat', l: 'When he has', ns: 1 }, { k: 'hi', l: 'Team record', n: 1 }, { k: 'lo', l: 'Otherwise', n: 1 }], out);
+  }
+
+  function renderProjection(L, H, pi, g, gi) {
+    const p = L.players[pi], ids = projStats(L, pi);
+    const o = PB.playerOutlook(L, H, pi, g, ids);
+    const home = p.t === g.h, opp = L.teams[home ? g.a : g.h];
+    if (!o.pr) { $('#projsec').innerHTML = '<h2>Next game</h2><p class="lede">Not enough games this season to predict.</p>'; return; }
+    const sel = S.selStat[pi] && ids.includes(S.selStat[pi]) ? S.selStat[pi] : ids[0];
+    const st = o.gate.st;
+    const playDet = st && st.st !== 'cleared' ? '<span>' + esc(PB.STATUS[st.st] + (st.inj ? ', ' + st.inj.toLowerCase() : '') + '. ' + st.note) + '</span><span>Rate measured on ten seasons of NFL injury reports' + (L.lg === 'nba' ? ', used as the NBA estimate' : '') + '</span>' : '<span>Not on the injury report</span>';
+    const statRows = o.pr.stats.map(s => '<li' + (s.f === sel ? ' class="sel"' : '') + '><button type="button" class="row" data-pstat="' + s.f + '" aria-pressed="' + (s.f === sel) + '"><span class="lbl">' + esc(L.stat.player.get(s.f).label) + '</span><span class="num">' + fmt1(s.proj) + '</span></button><div class="det"><span>' + callsText(s) + '</span><span>Reliability <b>' + s.rel.grade + '</b></span></div></li>');
+    $('#projsec').innerHTML = '<h2>' + (home ? 'vs ' : 'at ') + esc(opp.n) + ',<br>' + fmtDate(g.d, true) + '</h2>' +
+      toc([row('Chance he plays', PC(o.play), playDet)], 'm') + (o.gate.matesNote ? '<p class="small">' + esc(o.gate.matesNote) + '.</p>' : '') +
+      '<p class="small"><a href="#' + L.lg + '-game-' + gi + '">Full game page</a></p>' +
+      '<div class="cols"><div><ul class="toc m">' + statRows.join('') + '</ul><p class="small">Under each prediction: his chance of reaching that number if he plays. Select a stat for its working and to price your own line.</p></div><div class="why" id="why"></div></div>';
+    renderWhy(L, H, pi, o, sel);
+  }
+  function renderWhy(L, H, pi, o, f) {
+    const s = o.pr.stats.find(x => x.f === f); if (!s) return;
+    const stl = L.stat.player.get(f), opp = L.teams[o.pr.opp], cfg = (L.cal && L.cal.cfg) || PB.MODEL[L.lg], c = L.cal && L.cal.stats[f];
+    const line = S.line[pi + f] ?? (Math.floor(s.proj) + 0.5);
+    const lab = { mates: 'Teammates out', cal: 'Bias correction' };
+    const expl = { mates: 'Measured from his games without them this season, pulled toward no change because those samples are small.', cal: 'In testing this stat ran slightly ' + (c && c.b < 1 ? 'high' : 'low') + ', so it is scaled by ' + (c ? c.b : 1) + '.' };
+    const grp = L.pos.get(L.players[pi].grp) || { label: 'his position' };
+    const rows = L.playerRows[pi], vsOpp = PB.career(L, H, pi).filter(r => r.o === o.pr.opp);
+    const hit = arr => arr.length ? arr.filter(r => (r[f] || 0) > line).length + ' of ' + arr.length : '–';
+    $('#why').innerHTML = '<h2>' + esc(stl.label) + '<br>' + fmt1(s.proj) + '</h2>' +
+      '<ol class="steps"><li><span>Recent form</span><span class="v">' + fmt1(s.base) + '</span><span class="x">Season average weighted toward recent games' + (cfg.half ? ' (half-life ' + cfg.half + ')' : '') + ', blended with last season' + (s.prior != null ? ' (' + fmt1(s.prior) + ')' : '') + '. Season ' + fmt1(s.seasonAvg) + ', last 5 ' + fmt1(s.last5) + '.</span></li>' +
+      s.steps.map(x => '<li><span>' + esc(lab[x.k] || x.k) + '</span><span class="v">' + sign(x.d, 2) + '</span><span class="x">' + esc(expl[x.k] || '') + '</span></li>').join('') +
+      '<li class="tot"><span>Prediction</span><span class="v">' + fmt1(s.proj) + '</span></li></ol>' +
+      '<form class="line" id="lineform" data-pi="' + pi + '" data-f="' + f + '"><label for="lineval">Line</label><input id="lineval" type="number" step="0.5" inputmode="decimal" value="' + line + '"><output>' + lineOut(s, line, o.play) + '</output></form>' +
+      '<p class="small" id="hitline">Went over ' + line + ': ' + hit(rows) + ' games this season, ' + hit(rows.slice(-10)) + ' of his last 10, ' + hit(vsOpp) + ' career games vs ' + esc(opp.a) + '.</p>' +
+      '<p class="small">Reliability <b>' + s.rel.grade + '</b>: ' + esc(s.rel.note) + '. Eight in ten outcomes should land between ' + fmt1(s.lo) + ' and ' + fmt1(s.hi) + '.</p>' +
+      '<p class="small">Context, not in the number: ' + esc(opp.nick) + ' allow ' + s.opp.oppAvg.toFixed(1) + ' ' + stl.label.toLowerCase() + ' a game to ' + grp.label + ' (league ' + s.opp.lgAvg.toFixed(1) + '); he has ' + s.h2.n + ' career games against them at ' + Math.round(s.h2.ratio * 100) + '% of his usual. Testing found that opponent, home/road, rest and head-to-head adjustments made predictions less accurate, so they are left out.</p>';
+  }
+  function lineOut(s, v, play) {
+    const po = s.pOver(v);
+    return '<b>' + P(po) + '</b> over&emsp;<b>' + P(1 - po) + '</b> under, if he plays' + (play < 0.99 ? '. Counting his ' + P(play) + ' chance to play: ' + P(po * play) + ' over' : '');
+  }
+
+  /* ---------- LOCKS: the day's best value against Polymarket prices ---------- */
+  async function loadLocks(lg) {
+    S.locks = S.locks || {};
+    if (S.locks[lg]) return S.locks[lg];
+    try {
+      const ix = await fetchJSON('data/ledger/index.json');
+      const days = ((ix.locks || {})[lg] || []).slice(-60);
+      const docs = await Promise.all(days.map(d => fetchJSON('data/ledger/locks-' + lg + '-' + d + '.json').catch(() => null)));
+      return (S.locks[lg] = docs.filter(Boolean));
+    } catch (e) { return (S.locks[lg] = []); }
+  }
+  // grade one pick against the final box score; null while the game isn't final
+  function gradePick(L, p) {
+    const [d, teams] = p.game.split(':'), [aA, hA] = teams.split('@');
+    const gi = L.games.findIndex(g => g.d === d && L.teams[g.a].a === aA && L.teams[g.h].a === hA);
+    if (gi < 0) return null;
+    const g = L.games[gi], home = g.hs, away = g.as;
+    let won, act = null;
+    if (p.type === 'ml') won = (p.team === hA ? home - away : away - home) > 0;
+    else if (p.type === 'spread') { const m = (p.team === hA ? home - away : away - home) + p.line; if (m === 0) return { push: true }; won = m > 0; }
+    else if (p.type === 'total') { const t = home + away; if (t === p.line) return { push: true }; won = p.pick === 'Over' ? t > p.line : t < p.line; act = t; }
+    else {
+      const pi = L.pidIndex.get(p.player), row = pi != null ? L.playerRows[pi].find(r => r.g === gi) : null;
+      act = row ? row[p.stat] || 0 : null;
+      won = p.pick === 'Over' ? !!row && act > p.line : !row || act < p.line; // a player who sits resolves "No"
+    }
+    const c = p.mid ?? p.lockedAt ?? p.cost;
+    return { won, act, units: won ? (1 - c) / c : -1 };
+  }
+  const cents = x => Math.round(x * 100) + '¢';
+  const pays = c => (1 / c).toFixed(2) + '×';
+  function pickRow(L, p, i, graded) {
+    const g = graded || null, mid = p.mid ?? p.lockedAt ?? p.limit ?? p.cost;
+    const res = g ? (g.push ? 'Push' : g.won ? 'Won' : 'Lost') : '';
+    const det = [
+      '<span>Our chance <b>' + PC(p.p) + '</b> vs Polymarket <b>' + P(mid) + '</b>: edge <b>' + sign((p.p - mid) * 100, 1) + ' pts</b></span>',
+      p.modelP != null ? '<span>Model alone ' + P(p.modelP) + ', blended toward the market for reliability <b>' + (p.rel || '') + '</b></span>' : '',
+      '<span>Buy now at ' + cents(p.price) + ' (pays ' + pays(p.price) + ')</span>',
+      '<span>' + esc(p.game.split(':')[1].replace('@', ' at ')) + (p.gameT ? ', ' + esc(fmtTime(p.gameT)) : '') + '</span>',
+      p.check ? '<span><b>Check the news:</b> the model and the market are 15+ points apart, which usually means the market knows something</span>' : '',
+      g && !g.push ? '<span><b>' + res + '</b>' + (g.act != null ? ', finished with ' + fmt1(g.act) : '') + ' (' + sign(g.units, 2) + ' units)</span>' : '',
+      '<span class="why">' + esc(p.why) + '</span>',
+      '<span class="gbar"><i style="--w:' + (p.p * 100).toFixed(1) + '%"></i><em style="left:' + (mid * 100).toFixed(1) + '%"></em></span>'].filter(Boolean).join('');
+    return row((i != null ? '<span class="rkn">' + (i + 1) + '</span>' : '') + esc(p.label), PC(p.p) + '<small>vs ' + P(mid) + '</small>', det, p.player ? playerHref(L, L.pidIndex.get(p.player)) : null);
+  }
+  function gapRow(L, p) {
+    const det = '<span>Model alone <b>' + PC(p.modelP) + '</b> vs Polymarket ' + P(p.pm) + '</span>' +
+      '<span>Blended for reliability ' + (p.rel ? '<b>' + p.rel + '</b>' : '') + ': ' + P(p.p) + ', edge ' + sign((p.p - (p.mid ?? p.pm)) * 100, 1) + ' pts</span>' +
+      (p.check ? '<span><b>Check the news</b> before trusting a gap this big</span>' : '') + '<span class="why">' + esc(p.why) + '</span>' +
+      '<span class="gbar"><i style="--w:' + (p.modelP * 100).toFixed(1) + '%"></i><em style="left:' + (p.pm * 100).toFixed(1) + '%"></em></span>';
+    return row(esc(p.label), sign((p.modelP - p.pm) * 100, 0) + '<small>pts</small>', det, p.player ? playerHref(L, L.pidIndex.get(p.player)) : null);
+  }
+  async function renderLocks(L) {
+    view.innerHTML = '<section><h1 class="mast">Locks</h1><p class="loading">Loading the day’s picks</p></section>';
+    const docs = await loadLocks(L.lg);
+    if (!/locks/.test(location.hash)) return;
+    const V = (L.cal && L.cal.value) || {}, VL = V[L.lg] || {};
+    const today = docs[docs.length - 1];
+    const past = docs.filter(d => d !== today || d.picks.every(p => gradePick(L, p)));
+    const graded = docs.flatMap(d => d.picks.map(p => ({ p, d, g: gradePick(L, p) }))).filter(x => x.g && !x.g.push);
+    const won = graded.filter(x => x.g.won).length, units = graded.reduce((s, x) => s + x.g.units, 0);
+    const expW = graded.reduce((s, x) => s + x.p.p, 0);
+    const typeRow = (k, label) => { const v = VL[k]; if (!v) return ''; return row(esc(label), v.use ? 'In use' : 'No edge', '<span>' + v.n + ' games tested against ' + (L.lg === 'nba' ? 'DraftKings' : 'the') + ' closing lines</span><span>model’s extra signal z = ' + v.z + (v.use ? '' : ' (needs 1.64)') + '</span>' + (v.sim && v.sim.bets ? '<span>betting its edges on the last ' + v.sim.games + ' games: ' + v.sim.won + ' of ' + v.sim.bets + ', ' + sign(v.sim.roi * 100, 0) + '% return</span>' : '')); };
+    const picks = today ? today.picks : [], gaps = today ? (today.gaps || []) : [];
+    view.innerHTML = '<section><h1 class="mast">Locks</h1>' +
+      '<p class="lede">' + (today ? fmtDate(today.day, true) + '. ' : '') + (picks.length ? 'The ' + (picks.length === 5 ? 'five' : picks.length) + ' best plays at good odds: each one 55% or better by our numbers, where Polymarket’s chance is lower than ours.' : 'Nothing at 55% or better is priced below our chance today.') + '</p>' +
+      '<p class="small">Polymarket’s chance is the middle of its order book; the buy-now price sits a cent or two above it. Ranked by edge, the gap between our chance and theirs. Picks freeze when their game tips off. ' + (today && today.made ? 'Checked ' + esc(new Date(today.made).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (today.priced ? ' against ' + today.priced.toLocaleString() + ' Polymarket prices.' : '.') : '') + '</p></section>' +
+      (picks.length ? '<section class="inv">' + toc(picks.map((p, i) => pickRow(L, p, i, gradePick(L, p))), 'm') +
+        '<p class="small">The bar is our chance; the mark is Polymarket’s. The gap is the edge. Edges of 1 to 5 points are what a real edge looks like: they pay off over many picks, not every night.</p></section>' : '') +
+      (gaps.length ? '<section><h2>Biggest<br>disagreements</h2><p class="small">Where the model alone differs most from Polymarket’s price, on sides it gives 50% or better. Not all are picks: most of these stats rate Fair, so the model’s view is heavily discounted before it counts.</p>' + toc(gaps.map(p => gapRow(L, p)), 'm') + '</section>' : '') +
+      '<section class="inv"><h2>Locks record</h2>' + (graded.length ? toc([
+        row('Picks graded', graded.length + '', '<span>' + won + ' won, ' + (graded.length - won) + ' lost</span>'),
+        row('Expected wins', expW.toFixed(1), '<span>what our chances said; compare with ' + won + ' actual</span>'),
+        row('Return', sign(units, 2) + '<small>units</small>', '<span>one unit per pick at Polymarket’s price when it locked</span>')], 'm') +
+        '<h3>Every graded pick</h3>' + toc(graded.slice().reverse().slice(0, 40).map(x => pickRow(L, x.p, null, x.g)), 'm')
+        : '<p class="lede">Nothing graded yet. Today’s picks are graded here once their games are final.</p>') + '</section>' +
+      '<section><h2>Why no spreads,<br>totals or winners</h2><p class="lede">Game lines were tested first. Across the season, once you know the closing betting line, the model’s disagreement with it hasn’t predicted results, so it gets no say there. A pick on those markets would just be the market’s own number.</p>' +
+      toc([typeRow('ml', 'Winners (moneyline)'), typeRow('spread', 'Spreads'), typeRow('total', 'Totals')], 'm') +
+      '<p class="small">Player props are where value can exist: Polymarket’s prop books are thin, and the model’s player percentages tested well (see Record). Props can’t yet be tested against Polymarket’s own past prices, so the model is blended toward the price: halfway for High-reliability stats, a third for Good, a fifth for Fair. That discount is why a 20-point disagreement can end up a 4-point edge. Every day’s prop prices are being saved so that blend can be fitted from results. ' + (L.lg === 'nfl' ? 'Polymarket lists no NFL player props, so NFL locks come only from game lines, which currently show no edge.' : '') + '</p></section>';
+  }
+
+  /* ---------- RECORD: predictions against outcomes ---------- */
+  async function loadLedger() {
+    if (S.ledger) return S.ledger;
+    if (!S.pLedger) S.pLedger = fetchJSON('data/ledger/index.json').then(async ix => {
+      const out = { nba: {}, nfl: {} };
+      await Promise.all(['nba', 'nfl'].flatMap(lg => (ix[lg] || []).slice(-45).map(d => fetchJSON('data/ledger/' + lg + '-' + d + '.json').then(e => Object.assign(out[lg], e)).catch(() => null))));
+      return (S.ledger = out);
+    }).catch(() => (S.ledger = { nba: {}, nfl: {} }));
+    return S.pLedger;
+  }
+  // grade every ledger entry whose game is in the data
+  function gradeLedger(L, led) {
+    const book = (led && led[L.lg]) || {};
+    const gIndex = new Map(L.games.map((g, i) => [g.d + ':' + L.teams[g.a].a + '@' + L.teams[g.h].a, i]));
+    const out = [];
+    Object.entries(book).forEach(([k, e]) => {
+      const gi = gIndex.get(k); if (gi == null) return;
+      const g = L.games[gi];
+      const res = { k, e, g, gi, players: [] };
+      res.homeWon = g.hs > g.as; res.pickHome = e.win >= 0.5; res.pickRight = g.hs !== g.as && res.pickHome === res.homeWon;
+      res.total = g.hs + g.as; res.margin = g.hs - g.as;
+      e.players.forEach(pl => {
+        const pi = L.pidIndex.get(pl.p); if (pi == null) return;
+        const row = L.playerRows[pi].find(r => r.g === gi);
+        const stats = Object.entries(pl.s).map(([f, a]) => {
+          const calls = []; for (let i = 1; i < a.length; i += 2) calls.push({ t: a[i], p: a[i + 1], hit: row ? (row[f] || 0) >= a[i] : null });
+          return { f, proj: a[0], act: row ? row[f] || 0 : null, calls, rel: pl.rel ? pl.rel[f] : null };
+        });
+        res.players.push({ pl, pi, played: !!row, stats });
+      });
+      out.push(res);
+    });
+    return out.sort((a, b) => b.g.d.localeCompare(a.g.d) || a.k.localeCompare(b.k));
+  }
+  const BUCKETS = [{ id: 80, lo: 0.65, hi: 1, l: '80% calls' }, { id: 50, lo: 0.35, hi: 0.65, l: '50% calls' }, { id: 25, lo: 0, hi: 0.35, l: '25% calls' }];
+  function tally(graded) {
+    const calls = [], winners = [], totals = [];
+    graded.forEach(r => {
+      if (r.g.hs !== r.g.as) winners.push({ p: Math.max(r.e.win, 1 - r.e.win), hit: r.pickRight ? 1 : 0, src: r.e.src });
+      totals.push({ miss: Math.abs(r.e.total - r.total), src: r.e.src });
+      r.players.forEach(p => { if (!p.played) return; p.stats.forEach(s => s.calls.forEach(c => calls.push({ f: s.f, p: c.p, hit: c.hit ? 1 : 0, src: r.e.src, proj: s.proj, act: s.act }))); });
+    });
+    return { calls, winners, totals };
+  }
+  const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+  function bar(pct, mark) { return '<span class="gbar"><i style="--w:' + (pct * 100).toFixed(1) + '%"></i>' + (mark != null ? '<em style="left:' + (mark * 100).toFixed(1) + '%"></em>' : '') + '</span>'; }
+
+  async function renderRecord(L) {
+    view.innerHTML = '<section><h1 class="mast">Record</h1><p class="loading">Loading graded predictions</p></section>';
+    const led = await loadLedger();
+    if (!/record/.test(location.hash) && location.hash !== '#' + L.lg + '-record') return;
+    const all = gradeLedger(L, led);
+    const srcSel = S.recSrc || 'all';
+    const graded = all.filter(r => srcSel === 'all' || r.e.src === srcSel);
+    const T = tally(graded);
+    const liveN = all.filter(r => r.e.src === 'live').length, repN = all.length - liveN;
+    const dates = [...new Set(graded.map(r => r.g.d))];
+    const day = S.recDay && dates.includes(S.recDay) ? S.recDay : dates[0];
+    const pct = (h, n) => n ? Math.round(h / n * 100) + '%' : '–';
+    const bucketRows = BUCKETS.map(b => { const c = T.calls.filter(x => x.p >= b.lo && x.p < b.hi); const hr = mean(c.map(x => x.hit)), ep = mean(c.map(x => x.p)); return { b, n: c.length, hr, ep }; });
+    const wins = T.winners, wHit = wins.filter(w => w.hit).length;
+    const seg = '<div class="seg" role="group" aria-label="Which predictions">' + [['all', 'All'], ['live', 'Locked before tip-off'], ['replay', 'Replays']].map(([v, l]) => '<button type="button" data-rec="' + v + '" aria-pressed="' + (srcSel === v) + '">' + l + '</button>').join('') + '</div>';
+    // by stat: how close stated chances came to reality, and how far projections missed
+    const byStat = [...new Set(T.calls.map(c => c.f))].map(f => {
+      const c = T.calls.filter(x => x.f === f), proj = graded.flatMap(r => r.players.filter(p => p.played).flatMap(p => p.stats.filter(s => s.f === f)));
+      const gap = BUCKETS.map(b => { const cc = c.filter(x => x.p >= b.lo && x.p < b.hi); return cc.length ? { n: cc.length, d: Math.abs(mean(cc.map(x => x.hit)) - mean(cc.map(x => x.p))) } : null; }).filter(Boolean);
+      const wgap = gap.reduce((s, x) => s + x.n * x.d, 0) / Math.max(1, gap.reduce((s, x) => s + x.n, 0));
+      const mae = mean(proj.map(s => Math.abs(s.proj - s.act))), avgAct = mean(proj.map(s => s.act));
+      return { f, label: L.stat.player.get(f)?.label || f, n: c.length, hr: mean(c.map(x => x.hit)), ep: mean(c.map(x => x.p)), gap: wgap, mae, rel: avgAct ? mae / avgAct : null };
+    }).filter(x => x.n >= 30).sort((a, b) => a.gap - b.gap);
+    // boldest calls that landed, and confident calls that didn't
+    const called = [];
+    graded.forEach(r => r.players.forEach(p => { if (!p.played) return; p.stats.forEach(s => s.calls.forEach(c => called.push({ r, p, s, c }))); }));
+    // coin-flip-or-better calls on headline stats for the biggest roles, biggest lines first
+    const headline = L.lg === 'nba' ? ['pts', 'pra', 'reb', 'ast'] : ['pyds', 'recyds', 'ryds', 'rec', 'tds'];
+    const seen = new Set();
+    const bold = called.filter(x => x.c.hit && x.c.p >= 0.4 && x.c.p <= 0.55 && headline.includes(x.s.f))
+      .sort((a, b) => (b.s.f === 'pts') - (a.s.f === 'pts') || b.c.t - a.c.t)
+      .filter(x => { const k = x.p.pl.p + x.r.g.d; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
+    const callRow = x => row(esc(x.p.pl.n) + '<small class="tm"> ' + esc(L.stat.player.get(x.s.f).label.toLowerCase()) + ', ' + fmtDate(x.r.g.d) + '</small>', x.c.t + '+ at <span data-count="' + Math.round(x.c.p * 100) + '">' + P(x.c.p) + '</span>', '<span>Predicted ' + fmt1(x.s.proj) + ', scored <b>' + fmt1(x.s.act) + '</b></span><span>' + esc(x.r.e.a + ' at ' + x.r.e.h) + '</span><span>' + (x.r.e.src === 'live' ? 'Locked before tip-off' : 'Replay') + '</span>');
+    // the chosen day, game by game
+    const dayGames = graded.filter(r => r.g.d === day);
+    const showStats = L.lg === 'nba' ? ['pts', 'reb', 'ast', 'tpm', 'pra'] : null;
+    const gameBlock = r => {
+      const e = r.e, fav = e.win >= 0.5 ? e.h : e.a;
+      const head = esc(L.teams[r.g.a].nick) + ' ' + r.g.as + ', ' + esc(L.teams[r.g.h].nick) + ' ' + r.g.hs;
+      const pls = r.players.map(p => {
+        const sts = p.stats.filter(s => !showStats || showStats.includes(s.f));
+        if (!p.played) return '<tr><td>' + playerLink(L, p.pi) + '</td><td colspan="4" class="small">Did not play' + (p.pl.st ? ' (listed ' + esc(PB.STATUS[p.pl.st] || p.pl.st).toLowerCase() + ')' : '') + '; calls void</td></tr>';
+        return sts.map((s, i) => '<tr' + (i === 0 ? ' class="first"' : '') + '><td>' + (i === 0 ? playerLink(L, p.pi) : '') + '</td><td>' + esc(L.stat.player.get(s.f).label) + '</td><td class="n">' + fmt1(s.proj) + '</td><td class="n"><b>' + fmt1(s.act) + '</b></td><td class="c">' +
+          s.calls.map(c => '<span class="call' + (c.hit ? ' hit' : '') + '">' + c.t + '+ ' + P(c.p) + '</span>').join('') + '</td></tr>').join('');
+      }).join('');
+      return '<div class="game-rec"><h3>' + head + '</h3><p class="det"><span>Pick <b>' + esc(fav) + ' ' + P(Math.max(e.win, 1 - e.win)) + '</b>, ' + (r.pickRight ? 'right' : 'wrong') + '</span><span>Predicted total ' + fmt1(e.total) + ', actual <b>' + r.total + '</b></span><span>Predicted margin ' + esc((e.margin >= 0 ? e.h : e.a) + ' by ' + Math.abs(e.margin).toFixed(1)) + '</span><span>' + (e.src === 'live' ? 'Locked before tip-off' : 'Replay: predicted with only earlier games') + '</span></p>' +
+        '<div class="scroll"><table class="rec"><thead><tr><th>Player</th><th>Stat</th><th class="n">Predicted</th><th class="n">Actual</th><th class="c">Calls (filled = hit)</th></tr></thead><tbody>' + pls + '</tbody></table></div></div>';
+    };
+    view.innerHTML = '<section><h1 class="mast">Record</h1><p class="lede">Every prediction, graded against what happened. Predictions lock at tip-off and are never edited afterward; replays rebuild earlier games using only what was known before them.</p>' + seg +
+      toc([row('Calls graded', T.calls.length.toLocaleString(), '<span>' + liveN + ' games locked before tip-off, ' + repN + ' replayed</span>'),
+        ...bucketRows.map(x => row(x.b.l + ' hit', '<span data-count="' + Math.round((x.hr || 0) * 100) + '">' + pct(x.hr * x.n, x.n) + '</span>', '<span>' + x.n.toLocaleString() + ' calls averaging ' + P(x.ep) + '</span>' + bar(x.hr || 0, x.ep))),
+        row('Winners picked', wHit + ' of ' + wins.length, '<span>' + pct(wHit, wins.length) + '; average stated chance ' + P(mean(wins.map(w => w.p))) + '</span>' + bar(wins.length ? wHit / wins.length : 0, mean(wins.map(w => w.p)))),
+        row('Average miss on game totals', '±' + fmt1(mean(T.totals.map(t => t.miss)) || 0), '<span>' + T.totals.length + ' games</span>')], 'm') +
+      '<p class="small">On each bar the line is what was predicted and the fill is what happened. When the fill ends at the line, the percentages are honest.</p></section>' +
+      '<section class="inv"><h2>Called it</h2><p class="small">Coin-flip calls on the big numbers that landed: lines the model put at 40 to 55%.</p>' + toc(bold.map(callRow), 'm') + '</section>' +
+      '<section><h2>Most accurate stats</h2><p class="small">Ranked by how close the stated chances came to what happened, across every graded call (at least 30). Typical miss is the average gap between the predicted and actual number.</p>' +
+      toc(byStat.map(x => row(esc(x.label), '±' + (x.gap * 100).toFixed(1) + '<small>pts</small>', '<span>' + x.n.toLocaleString() + ' calls</span><span>stated ' + P(x.ep) + ', hit ' + P(x.hr) + '</span><span>typical miss ' + fmt1(x.mae) + '</span>' + bar(x.hr, x.ep))), 'm') + '</section>' +
+      '<section class="inv"><h2>Game by game</h2><div class="seg" role="group" aria-label="Day">' + dates.slice(0, 10).map(d => '<button type="button" data-recday="' + d + '" aria-pressed="' + (d === day) + '">' + fmtDate(d) + '</button>').join('') + '</div>' +
+      (dayGames.length ? dayGames.map(gameBlock).join('') : '<p class="lede">No graded games yet.</p>') + '</section>';
+    animateIn(view);
+  }
+
+  /* ---------- ACCURACY ---------- */
+  function renderAccuracy(L) {
+    const c = L.cal;
+    if (!c) { view.innerHTML = '<section><h1 class="mast">Accuracy</h1><p class="lede">The accuracy test hasn’t run on this data yet.</p></section>'; return; }
+    const stats = Object.entries(c.stats).map(([f, s]) => ({ f, s, st: L.stat.player.get(f), rel: PB.reliability(s) })).filter(x => x.st).sort((a, b) => a.rel.miss - b.rel.miss);
+    const t = c.team, m = c.market, games = [];
+    if (m) games.push(row('Win chance, market spread', '±' + (m.fitGrade.ece * 100).toFixed(1), '<span>' + m.fitGames.toLocaleString() + ' games, 2005–2025</span><span>this season ±' + (m.test.ece * 100).toFixed(1) + ' on ' + m.test.n + ' games</span>'));
+    if (t) games.push(row('Win chance, team model', '±' + (t.test.win.ece * 100).toFixed(1), '<span>' + t.test.win.n + ' test games</span><span>' + (t.test.win.skill * 100).toFixed(0) + '% better than always picking the home team (Brier score)</span>'));
+    if (t) games.push(row('Over/under on totals', '±' + (t.test.total.ece * 100).toFixed(1), '<span>' + t.test.total.n + ' test lines</span>'));
+    view.innerHTML = '<section><h1 class="mast">Accuracy</h1><p class="lede">Every percentage here was put on trial. The season was replayed one day at a time, each game predicted with only what was known before it, then checked against what happened.</p>' +
+      '<p class="small"><a href="#' + L.lg + '-record">See every prediction graded on the Record page</a></p><p>The number on each row is the average gap, in percentage points, between what the model said and what happened. ±2 means that when it said 60%, it happened about 58 to 62% of the time. Settings were fit on the early part of the season and graded on the rest, at three different cut points; the worst of the three is shown.</p>' +
+      '<div class="legend"><span><b>High</b> passed every check: within 3, no band off by more than 7, better than the player’s own hit rate</span><span><b>Good</b> within 5</span><span><b>Fair</b> within 8</span><span><b>Rough</b> beyond 8</span></div></section>' +
+      '<section class="inv"><h2>Player stats</h2>' + toc(stats.map(x => row(esc(x.st.label), '±' + (x.rel.miss * 100).toFixed(1) + '<small>' + x.rel.grade + '</small>', '<span>' + x.s.test.n.toLocaleString() + ' tested lines</span><span>' + x.s.passes + ' of 3 checks passed</span><span>' + (x.s.test.skill > 0 ? 'beats his own hit rate' : 'no better than his own hit rate') + '</span>')), 'm') + '</section>' +
+      '<section><h2>Games</h2>' + toc(games, 'm') + '</section>' +
+      '<section class="inv"><h2>How a prediction<br>is built</h2><p class="lede">A season average weighted toward recent games, blended with last season, adjusted for teammates who may sit. The spread of outcomes comes from the player’s own game log, recalibrated with what the test learned.</p>' +
+      '<p>Chance of playing comes from injury-report history: Out 0.1%, Doubtful 0.9%, Questionable 67%, Probable 95%, from about 30,000 NFL listings (2016–2025) checked against snap counts. The NBA has no report history in this data, so it uses the same rates. Opponent, home/road, rest and head-to-head adjustments were tested and made predictions less accurate, so they are left out of the numbers. Last run ' + fmtDate(c.built.slice(0, 10)) + '.</p></section>';
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button,[data-lg]'); if (!b) return;
+    const L = S.L[S.lg];
+    if (b.dataset.lg) { e.preventDefault(); const page = (location.hash.match(/^#(?:nba|nfl)-(matchups|locks|record|teams|players|accuracy)/) || [])[1]; go(b.dataset.lg + (page ? '-' + page : '')); return; }
+    if (b.dataset.sort) { sortTable(b.dataset.sort, b.dataset.k); return; }
+    if (b.dataset.split) {
+      const sp = b.dataset.split === 'q' ? S.Q[S.lg].split : S.pageSplit;
+      sp[b.dataset.key] = b.dataset.v;
+      if (b.dataset.split === 'q') { S.split = Object.assign({}, sp); renderBuilder(L); renderResult(L); } else route();
+      return;
+    }
+    if (b.dataset.ex) { $('#q').value = b.dataset.ex; runText(b.dataset.ex); return; }
+    if (b.dataset.fact != null) { const f = S.facts[S.lg][+b.dataset.fact]; S.Q[S.lg] = JSON.parse(JSON.stringify(Object.assign({}, f.Q, { limit: 10 }))); $('#q').value = ''; $('#parsenote').textContent = ''; renderBuilder(L); renderResult(L); $('#result').scrollIntoView({ block: 'start' }); return; }
+    if (b.id === 'morefacts') { renderFacts(L, true); return; }
+    if (b.dataset.rec) { S.recSrc = b.dataset.rec; renderRecord(L); return; }
+    if (b.dataset.recday) { S.recDay = b.dataset.recday; const y = window.scrollY; renderRecord(L).then(() => window.scrollTo(0, y)); return; }
+    if (b.dataset.pstat) {
+      const pi = L.pidIndex.get(location.hash.split('player-')[1]); S.selStat[pi] = b.dataset.pstat;
+      const next = L.next.map((g, i) => [g, i]).find(([g]) => g.h === L.players[pi].t || g.a === L.players[pi].t);
+      renderProjection(L, S.H[S.lg], pi, next[0], next[1]);
+      if (matchMedia('(max-width: 900px)').matches) document.getElementById('why').scrollIntoView({ block: 'start' });
+    }
+  });
+  document.addEventListener('change', e => {
+    const el = e.target, L = S.L[S.lg];
+    if (el.dataset.b) {
+      const Q = S.Q[S.lg], k = el.dataset.b.slice(2), v = el.value;
+      if (k === 'subject') { Q.subject = v; if (v === 'players') { Q.ctx = null; if (!L.stat.player.has(Q.stat)) Q.stat = L.C.defaultStat(Q.pos); if (Q.pos === 'ALL') delete Q.pos; } else { Q.ctx = 'own'; if (!L.stat.team.has(Q.stat)) Q.stat = 'pts'; Q.team = null; if (Q.mode === 'p36') Q.mode = 'pg'; } }
+      else if (k === 'ctx') { Q.ctx = v; if (v === 'pos') { Q.pos = Q.pos && Q.pos !== 'ALL' ? Q.pos : (L.lg === 'nba' ? 'PG' : 'WR'); if (!L.stat.player.has(Q.stat) || L.stat.player.get(Q.stat).nov) Q.stat = L.C.defaultStat(Q.pos); } else { if (!L.stat.team.has(Q.stat)) Q.stat = 'pts'; if (v === 'allowed' && L.stat.team.get(Q.stat).own) Q.stat = 'pts'; } }
+      else if (k === 'pos') Q.pos = v;
+      else if (k === 'stat') Q.stat = v;
+      else if (k === 'team') Q.team = v === '' ? null : +v;
+      else if (k === 'order') Q.order = v;
+      else if (k === 'mode') Q.mode = v;
+      else if (k === 'limit') Q.limit = +v;
+      delete Q.focus;
+      renderBuilder(L); renderResult(L); return;
+    }
+    if (el.id === 'ppos' || el.id === 'pteam') { S.pf[el.id === 'ppos' ? 'pos' : 'team'] = el.value; listPlayers(L); }
+  });
+  document.addEventListener('input', e => {
+    const el = e.target, L = S.L[S.lg];
+    if (el.id === 'pq') { S.pf.q = el.value; listPlayers(L); }
+    if (el.id === 'totline') totUpdate(L, el);
+    if (el.id === 'lineval') {
+      const form = el.closest('form'), pi = +form.dataset.pi, f = form.dataset.f, v = parseFloat(el.value); if (!isFinite(v)) return;
+      S.line[pi + f] = v;
+      const next = L.next.find(g => g.h === L.players[pi].t || g.a === L.players[pi].t);
+      const o = PB.playerOutlook(L, S.H[S.lg], pi, next, [f]); const s = o.pr && o.pr.stats[0]; if (!s) return;
+      form.querySelector('output').innerHTML = lineOut(s, v, o.play);
+      const rows = L.playerRows[pi], vsOpp = PB.career(L, S.H[S.lg], pi).filter(r => r.o === o.pr.opp);
+      const hit = arr => arr.length ? arr.filter(r => (r[f] || 0) > v).length + ' of ' + arr.length : '–';
+      $('#hitline').textContent = 'Went over ' + v + ': ' + hit(rows) + ' games this season, ' + hit(rows.slice(-10)) + ' of his last 10, ' + hit(vsOpp) + ' career games vs ' + L.teams[o.pr.opp].a + '.';
+    }
+  });
+  document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'askf') runText($('#q').value); });
+  async function runText(text) {
+    if (!text.trim()) return;
+    const ready = {}; ready[S.lg] = S.L[S.lg];
+    const other = S.lg === 'nba' ? 'nfl' : 'nba';
+    if (!S.L[other]) { try { await loadLeague(other); } catch (e) { } }
+    if (S.L[other]) ready[other] = S.L[other];
+    const r = PB.parse(ready, text, S.lg);
+    if (r.needLeague) return;
+    const want = r.Q?.league || r.league;
+    S.lastText = S.lastText || {}; S.lastText[want] = text;
+    if (r.goto) { S.pageSplit = Object.assign({ win: 'season', venue: 'all', rest: 'any' }, r.split); go(r.league + '-' + r.goto + '-' + (r.goto === 'team' ? S.L[r.league].teams[r.id].a.toLowerCase() : S.L[r.league].pids[r.id])); return; }
+    S.Q[r.Q.league] = r.Q;
+    if (r.Q.league !== S.lg) { go(r.Q.league); return; }
+    $('#parsenote').textContent = 'Read as the sentence below. Change any part of it.';
+    renderBuilder(S.L[S.lg]); renderResult(S.L[S.lg]);
+  }
+  window.addEventListener('scroll', () => document.querySelector('header').style.borderBottomColor = window.scrollY > 8 ? 'var(--fg)' : 'transparent', { passive: true });
+  window.addEventListener('hashchange', route);
+  route();
+}
