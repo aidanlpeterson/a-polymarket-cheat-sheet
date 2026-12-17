@@ -91,7 +91,7 @@ average, wins at least 2 of 3 cuts, passes at least as many accuracy checks, and
 
 ## Learning from results
 
-`pipeline/learn.js` (each refresh, before new predictions) grades everything the site locked before tip-off and fits:
+`pipeline/learn.js` (each refresh, before new predictions) grades everything the site locked before tip-off and fits (every learner also needs 14+ different game days of results, and significance is computed with player-games as the unit, since one player's calls in a game move together):
 per-stat recalibration of live percentages (on at 600+ graded calls and only if it beats the uncorrected numbers on the most
 recent 30% of days), situation shifts (injury-listed player, teammates out, road, short rest; on at 400+ calls and |z| ≥ 2.5),
 the Locks blend with Polymarket per reliability grade (from every priced prop saved at tip-off in `pipeline/cache/props/`;

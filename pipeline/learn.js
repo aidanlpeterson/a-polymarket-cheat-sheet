@@ -17,12 +17,19 @@ global.window = {};
 eval(fs.readFileSync(path.join(SITE, 'core.js'), 'utf8') + '\n' + fs.readFileSync(path.join(SITE, 'model.js'), 'utf8') + '\nglobal.PB = PB;');
 const read = f => JSON.parse(fs.readFileSync(path.join(SITE, 'data', f)));
 const LDIR = path.join(SITE, 'data', 'ledger');
+// Every learner also needs results from at least 14 different game days: one night's calls move together (a player's
+// ~40 calls in one game share his one performance), so a single slate must never be enough to switch anything on.
+// Significance is computed with player-games as the unit (cluster-robust), not individual calls.
 const RULES = {
+  minDays: 14,
   calib: { minN: 600, holdout: 0.3, minGain: 0.001, ridge: 20 },
   ctx: { minN: 400, z: 2.5, shrinkN: 300 },
   locks: { minN: 400, ridge: 20 },
   mu: { minN: 150, shrinkN: 150, lo: 0.3, hi: 1.5 },
 };
+const nDays = es => new Set(es.map(e => e.d)).size;
+// cluster-robust z for sum(y - p): clusters are player-games
+const zClustered = es => { const m = new Map(); es.forEach(e => { const k = e.d + '|' + e.pid; m.set(k, (m.get(k) || 0) + e.y - e.p); }); let s = 0, v = 0; m.forEach(r => { s += r; v += r * r; }); return v ? s / Math.sqrt(v) : 0; };
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 const clip = p => Math.min(Math.max(p, 1e-4), 1 - 1e-4);
 const lgt = p => { const c = clip(p); return Math.log(c / (1 - c)); };
@@ -74,7 +81,7 @@ const out = { built: new Date().toISOString(), rules: RULES };
           const raw = pl.r && pl.r[f];
           for (let i = 1, j = 0; i < a.length; i += 2, j++) {
             const p = raw ? raw[j] : a[i + 1];
-            ev.push({ d: e.d, f, p, y: val(row, f) >= a[i] ? 1 : 0, rel: pl.rel ? pl.rel[f] : null, inj: cx.i ? 1 : 0, mo: cx.m && cx.m.includes(f) ? 1 : 0, road: cx.r ? 1 : 0, short: cx.b ? 1 : 0 });
+            ev.push({ d: e.d, pid: pl.p, f, p, y: val(row, f) >= a[i] ? 1 : 0, rel: pl.rel ? pl.rel[f] : null, inj: cx.i ? 1 : 0, mo: cx.m && cx.m.includes(f) ? 1 : 0, road: cx.r ? 1 : 0, short: cx.b ? 1 : 0 });
           }
         });
       });
@@ -87,8 +94,9 @@ const out = { built: new Date().toISOString(), rules: RULES };
   Object.entries(byF).forEach(([f, es]) => {
     const c = RULES.calib, n = es.length;
     const fitOn = set => logit(set.map(e => [1, lgt(e.p)]), set.map(e => e.y), [0, 1], c.ridge);
-    let status = n < c.minN ? 'collecting' : 'checked', gain = null, ab = null;
-    if (n >= c.minN) {
+    const days = nDays(es);
+    let status = n < c.minN || days < RULES.minDays ? 'collecting' : 'checked', gain = null, ab = null;
+    if (status === 'checked') {
       const ds = [...new Set(es.map(e => e.d))].sort(), cut = ds[Math.floor(ds.length * (1 - c.holdout))];
       const tr = es.filter(e => e.d < cut), te = es.filter(e => e.d >= cut);
       if (tr.length >= 200 && te.length >= 100) {
@@ -96,11 +104,11 @@ const out = { built: new Date().toISOString(), rules: RULES };
         if (gain >= c.minGain) { status = 'active'; ab = fitOn(es); }
       }
     }
-    R.calib[f] = { n, need: c.minN, status, gain: gain == null ? null : r4(gain), a: ab ? r4(ab[0]) : 0, c: ab ? r4(ab[1]) : 1 };
+    R.calib[f] = { n, need: c.minN, days, needDays: RULES.minDays, status, gain: gain == null ? null : r4(gain), a: ab ? r4(ab[0]) : 0, c: ab ? r4(ab[1]) : 1 };
     // bands, and an overall "runs hot / cold" score
     const B = [[0, .2], [.2, .35], [.35, .5], [.5, .65], [.65, .8], [.8, 1.01]].map(([lo, hi]) => { const s = es.filter(e => e.p >= lo && e.p < hi); return { lo, hi, n: s.length, p: s.length ? r4(mean(s.map(e => e.p))) : null, y: s.length ? r4(mean(s.map(e => e.y))) : null }; });
     R.bands[f] = B;
-    const z = es.reduce((a, e) => a + e.y - e.p, 0) / Math.sqrt(es.reduce((a, e) => a + e.p * (1 - e.p), 0) || 1);
+    const z = zClustered(es);
     const ece = B.reduce((a, b) => a + (b.n ? b.n / n * Math.abs(b.p - b.y) : 0), 0);
     const brier = mean(es.map(e => (e.p - e.y) ** 2)), brier0 = mean(es.map(e => (mean(es.map(x => x.y)) - e.y) ** 2));
     R.stats[f] = { n, hit: r4(mean(es.map(e => e.y))), said: r4(mean(es.map(e => e.p))), z: r4(z), ece: r4(ece), skill: brier0 ? r4(1 - brier / brier0) : null };
@@ -108,10 +116,10 @@ const out = { built: new Date().toISOString(), rules: RULES };
   // situations: shift in log-odds after the stat's own recalibration, pooled across stats
   ['inj', 'mo', 'road', 'short'].forEach(k => {
     const c = RULES.ctx;
-    const es = ev.filter(e => e[k]).map(e => { const cb = R.calib[e.f]; const p = cb && cb.status === 'active' ? sig(cb.a + cb.c * lgt(e.p)) : e.p; return { p, y: e.y }; });
+    const es = ev.filter(e => e[k]).map(e => { const cb = R.calib[e.f]; const p = cb && cb.status === 'active' ? sig(cb.a + cb.c * lgt(e.p)) : e.p; return { p, y: e.y, d: e.d, pid: e.pid }; });
     const n = es.length, num = es.reduce((a, e) => a + e.y - e.p, 0), den = es.reduce((a, e) => a + e.p * (1 - e.p), 0);
-    const z = den ? num / Math.sqrt(den) : 0, d = den ? num / (den + c.shrinkN * 0.25) : 0;
-    R.ctx[k] = { n, need: c.minN, z: r4(z), d: r4(d), status: n < c.minN ? 'collecting' : Math.abs(z) >= c.z ? 'active' : 'checked', hit: n ? r4(mean(es.map(e => e.y))) : null, said: n ? r4(mean(es.map(e => e.p))) : null };
+    const z = zClustered(es), d = den ? num / (den + c.shrinkN * 0.25) : 0, days = nDays(es);
+    R.ctx[k] = { n, need: c.minN, days, needDays: RULES.minDays, z: r4(z), d: r4(d), status: n < c.minN || days < RULES.minDays ? 'collecting' : Math.abs(z) >= c.z ? 'active' : 'checked', hit: n ? r4(mean(es.map(e => e.y))) : null, said: n ? r4(mean(es.map(e => e.p))) : null };
   });
   // strongest and weakest stats (enough calls to say)
   const rated = Object.entries(R.stats).filter(([, s]) => s.n >= 200);
@@ -126,14 +134,15 @@ const out = { built: new Date().toISOString(), rules: RULES };
     Object.values(doc).forEach(x => {
       const gi = gIndex.get(x.g); if (gi == null) return;
       const row = rowOf(x.p, gi);
-      props.push({ rel: x.rel, pm: x.pm, mp: x.mp, y: row && val(row, x.f) > x.l ? 1 : 0 });   // sat out -> "No"
+      props.push({ d: x.g.slice(0, 10), rel: x.rel, pm: x.pm, mp: x.mp, y: row && val(row, x.f) > x.l ? 1 : 0 });   // sat out -> "No"
     });
   });
   R.locks = {};
   ['H', 'G', 'F', 'R'].forEach(gr => {
     const es = props.filter(e => (e.rel || '')[0] === gr && e.pm > 0.02 && e.pm < 0.98);
     const c = RULES.locks, n = es.length;
-    let res = { n, need: c.minN, status: n < c.minN ? 'collecting' : 'active' };
+    const days = nDays(es);
+    let res = { n, need: c.minN, days, needDays: RULES.minDays, status: n < c.minN || days < RULES.minDays ? 'collecting' : 'active' };
     if (n >= 50) {
       const X = es.map(e => [1, lgt(e.pm), lgt(e.mp) - lgt(e.pm)]), Y = es.map(e => e.y);
       const b = logit(X, Y, [0, 1, 0], c.ridge);
@@ -157,7 +166,8 @@ const out = { built: new Date().toISOString(), rules: RULES };
       const bz = e => e.boost0 != null ? e.boost0 : e.boost;
       const num = es.reduce((a, e) => a + bz(e) * (e.res.x / e.B - 1), 0), den = es.reduce((a, e) => a + bz(e) ** 2, 0);
       const lam = den ? num / den : 1, shr = (n * lam + c.shrinkN) / (n + c.shrinkN);
-      R.mu[f] = { n, need: c.minN, raw: r4(lam), lam: r4(Math.min(c.hi, Math.max(c.lo, shr))), status: n < c.minN ? 'collecting' : 'active', beat: r4(mean(es.map(e => e.res.beat))) };
+      const days = nDays(es);
+      R.mu[f] = { n, need: c.minN, days, needDays: RULES.minDays, raw: r4(lam), lam: r4(Math.min(c.hi, Math.max(c.lo, shr))), status: n < c.minN || days < RULES.minDays ? 'collecting' : 'active', beat: r4(mean(es.map(e => e.res.beat))) };
     });
   }
   out[lg] = R;
