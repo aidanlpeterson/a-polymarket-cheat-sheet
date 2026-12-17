@@ -9,6 +9,6 @@ Each scheduled run does exactly this, then stops:
    `index.html`, `core.js`, `model.js`, `ui.js`, every file in `site/data/` except `*_hist.json` (now including `learning.json`)
    (those only change once a season), and every file in `site/data/ledger/`, each served at its path under `site/`.
    Take `base_version` from get_artifact; pass `shared_live: "public"` and `artifact_title: "A-Polymarket Cheat Sheet"`.
-3. Commit `site/data/ledger/`, `site/data/calibration.json`, `site/data/markets.json`, `site/data/matchups.json`, `site/data/learning.json` and `pipeline/cache/` (closing lines, daily Polymarket snapshots, and `props/`: the saved prices the Locks learner grades) and push, so the next run keeps the locked predictions and locks.
+3. Commit `site/data/ledger/`, `site/data/proof/`, `site/data/calibration.json`, `site/data/markets.json`, `site/data/matchups.json`, `site/data/learning.json` and `pipeline/cache/` (closing lines, daily Polymarket snapshots, and `props/`: the saved prices the Locks learner grades) and push, so the next run keeps the locked predictions and locks.
 
 If a step fails, publish nothing and report the error.

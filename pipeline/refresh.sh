@@ -28,6 +28,8 @@ node "$ROOT/pipeline/learn.js" "$ROOT/site" "$ROOT/pipeline/cache"
 python3 -I "$ROOT/pipeline/polymarket.py" "$ROOT/site" "$ROOT/pipeline/cache"
 node "$ROOT/pipeline/snapshot.js" "$ROOT/site" 10
 node "$ROOT/pipeline/matchups.js" "$ROOT/site"
+# season replay against the lines (Proof page): adds each newly finished day
+node "$ROOT/pipeline/proof.js" "$ROOT/site" "$ROOT/pipeline/cache"
 python3 -I - "$ROOT/site/data" <<'PY'
 import json, sys, datetime, pathlib
 d = pathlib.Path(sys.argv[1])

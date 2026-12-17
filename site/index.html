@@ -207,6 +207,18 @@ section:not(.inv) .dbar i.pos{background:#3fbf78}section:not(.inv) .dbar i.neg{b
 .legend .sw.markl{width:0;border:0;border-left:2px dashed currentColor}
 h3 small{font-size:.7em;font-weight:300;margin-left:10px}
 .adv{display:flex;flex-wrap:wrap;gap:4px 26px;font-size:15px}.adv b{font-weight:400;font-size:22px;letter-spacing:-.01em}
+/* proof */
+.pfpick{display:flex;gap:12px;align-items:baseline;font-size:17px;margin:4px 0 18px}
+.pfpick select{font:inherit;font-size:20px;font-weight:300;background:transparent;color:inherit;border:0;border-bottom:2px solid var(--fg);padding:4px 2px;border-radius:0}
+.pfpick select option{color:#0c2340}
+.pfg{border-top:1px solid var(--fg);padding:14px 0 10px}
+.pfg h3{margin:0 0 6px}
+.pfline{display:flex;flex-wrap:wrap;gap:2px 24px;margin:0 0 8px}
+.pfbtn{all:unset;cursor:pointer;font-size:14px;font-weight:400;border-bottom:1px solid currentColor;padding:4px 0;min-height:24px}
+.pfbtn:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
+table.pft{margin-top:8px}table.pft td{padding:6px 8px 6px 0}table.pft td.pf{padding:6px 8px;white-space:nowrap}
+table.pft td.pf b{font-weight:400;font-size:16px;margin-right:6px}table.pft td.pf small{font-size:11.5px;margin-left:4px;opacity:.85}
+@media(max-width:600px){table.pft td.pf small{display:block;margin-left:0}table.pft td.pf{padding:5px 6px}table.pft td{font-size:14px}}
 /* record */
 section>.seg{margin:4px 0 24px}
 .game-rec{margin:30px 0 0}
@@ -231,7 +243,7 @@ table{font-size:14px}.filters input{min-width:0;width:100%}.filters label{flex:1
 </head>
 <body>
 <header><a class="word" href="#">A-Polymarket Cheat Sheet</a>
-<nav aria-label="Sections"><a data-page="ask" href="#">Ask</a><a data-page="games" href="#">Games</a><a data-page="matchups" href="#">Matchups</a><a data-page="locks" href="#">Locks</a><a data-page="record" href="#">Record</a><a data-page="teams" href="#">Teams</a><a data-page="players" href="#">Players</a><a data-page="accuracy" href="#">Accuracy</a></nav>
+<nav aria-label="Sections"><a data-page="ask" href="#">Ask</a><a data-page="games" href="#">Games</a><a data-page="matchups" href="#">Matchups</a><a data-page="locks" href="#">Locks</a><a data-page="record" href="#">Record</a><a data-page="proof" href="#">Proof</a><a data-page="teams" href="#">Teams</a><a data-page="players" href="#">Players</a><a data-page="accuracy" href="#">Accuracy</a></nav>
 <div class="lgsw" role="group" aria-label="League"><button type="button" data-lg="nba" aria-pressed="false">NBA</button><button type="button" data-lg="nfl" aria-pressed="false">NFL</button></div>
 </header>
 <div class="status"><span id="asof">Loading the latest game logs</span><span id="injstat"></span></div>

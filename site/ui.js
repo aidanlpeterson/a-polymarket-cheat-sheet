@@ -92,7 +92,7 @@
   function go(hash) { if (location.hash === '#' + hash) route(); else location.hash = hash; }
   async function route() {
     const h = (location.hash || '').slice(1) || S.lg;
-    const m = h.match(/^(nba|nfl)(?:-(games|matchups|locks|record|teams|players|team|player|game|accuracy))?(?:-(.+))?$/);
+    const m = h.match(/^(nba|nfl)(?:-(games|matchups|locks|record|proof|teams|players|team|player|game|accuracy))?(?:-(.+))?$/);
     const lg = m ? m[1] : S.lg, page = m && m[2] || 'ask', id = m && m[3];
     S.lg = lg; store.set('lg', lg);
     document.querySelectorAll('[data-lg]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lg === lg));
@@ -105,7 +105,7 @@
     stampUpdated();
     const other = lg === 'nba' ? 'nfl' : 'nba'; setTimeout(() => loadLeague(other).catch(() => { }), 1500);
     ({ ask: () => renderAsk(L), games: () => renderGames(L), matchups: () => renderMatchups(L), teams: () => renderTeams(L), players: () => renderPlayers(L), team: () => renderTeam(L, L.teamIndex.get(id)),
-      player: () => renderPlayer(L, L.pidIndex.get(id)), game: () => renderGame(L, +id), accuracy: () => renderAccuracy(L), record: () => renderRecord(L), locks: () => renderLocks(L) })[page]();
+      player: () => renderPlayer(L, L.pidIndex.get(id)), game: () => renderGame(L, +id), accuracy: () => renderAccuracy(L), record: () => renderRecord(L), proof: () => renderProof(L), locks: () => renderLocks(L) })[page]();
     if (page !== 'ask') window.scrollTo(0, 0);
     if (S.lastPage !== h) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); S.lastPage = h; }
   }
@@ -834,6 +834,69 @@
       '<p class="small">' + (nfl ? 'Numbers are how much more (+) or less (−) each defense has allowed to ' + esc(grpLab) + ' than their own averages, in percent.' : 'Each number is what that defense alone is expected to do to him, in percent: how it has treated ' + esc(grpLab) + ', scaled down if he’s among the best at his spot. His current form is left out here because it says little about games weeks away; it is in tonight’s rating above. Solid green or red: 8% or more; light: 4 to 8%; blank: neither, or a direction that didn’t hold up in testing. ' + oppEvidence(L, head[0]) + ' Updated every refresh as defenses and his role change.') + '</p>';
   }
 
+  /* ---------- PROOF: the whole season re-run against the lines that existed before each game ---------- */
+  async function loadProof() { if (!S.proof) S.proof = fetchJSON('data/proof/index.json').catch(() => null); return S.proof; }
+  const PROOF_STATS = [['pts', 'Points'], ['reb', 'Rebounds'], ['ast', 'Assists'], ['pra', 'Pts + Reb + Ast'], ['tpm', '3-pointers made'], ['pr', 'Pts + Reb'], ['pa', 'Pts + Ast'], ['ra', 'Reb + Ast'], ['stl', 'Steals'], ['blk', 'Blocks']];
+  const rec = x => x.w + '–' + x.l + (x.p ? '–' + x.p : '');
+  const winPct = x => x.w + x.l ? x.w / (x.w + x.l) : null;
+  async function renderProof(L) {
+    if (L.lg !== 'nba') { view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="lede">The season replay covers the NBA, where Polymarket lists player props. Switch to NBA above.</p></section>'; return; }
+    view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="loading">Loading the season replay</p></section>';
+    const X = await loadProof();
+    if (!/proof/.test(location.hash)) return;
+    if (!X) { view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="lede">The season replay hasn’t been built yet.</p></section>'; return; }
+    const G = X.game, st = X.stats;
+    const lineStats = PROOF_STATS.filter(([f]) => st[f] && st[f].lines.n);
+    const tot = k => lineStats.reduce((a, [f]) => a + st[f].lines[k], 0);
+    const pn = tot('n'), ph = tot('hit'), pbn = tot('bigN'), pbh = tot('bigHit'), pmh = tot('mktHit');
+    const pctRow = (label, x, det, mark) => row(esc(label), x.w + x.l ? PC(winPct(x)) + '<small>' + rec(x) + '</small>' : '–', det + (x.w + x.l ? '<span class="gbar"><i style="--w:' + (winPct(x) * 100).toFixed(1) + '%"></i>' + (mark != null ? '<em style="left:' + (mark * 100).toFixed(1) + '%"></em>' : '') + '</span>' : ''));
+    const gameRows = [
+      pctRow('Picking the winner', G.winners, '<span>Model’s pick won ' + G.winners.w + ' of ' + G.winners.n + '; the betting favorite won ' + G.marketWinners.w + ' of ' + G.marketWinners.n + ' (' + P(winPct(G.marketWinners)) + ')</span>', winPct(G.marketWinners)),
+      pctRow('Against the spread', G.ats, '<span>Games where the model’s margin differed from the closing DraftKings spread by 2+ points, betting the model’s side. Break-even at standard prices: 52.4% (the mark)</span>', 0.524),
+      pctRow('Over/under', G.totals, '<span>Games where the model’s total differed from the closing total by 3+ points. Break-even: 52.4%</span>', 0.524),
+      row('Margin, average miss', fmt1(G.maeMargin) + '<small>pts</small>', '<span>The closing spread missed by ' + fmt1(G.maeMarginLine) + ' on average</span>'),
+      row('Total, average miss', fmt1(G.maeTotal) + '<small>pts</small>', '<span>The closing total missed by ' + fmt1(G.maeTotalLine) + ' on average</span>')];
+    const propRows = lineStats.map(([f, lab]) => { const l = st[f].lines; return row(esc(lab), PC(l.hit / l.n) + '<small>' + l.hit + ' of ' + l.n + '</small>', '<span>Our side at Polymarket’s most central line won ' + l.hit + ' of ' + l.n + '; Polymarket’s favored side won ' + l.mktHit + '</span>' + (l.bigN ? '<span>When we disagreed with Polymarket by 10+ points: ' + l.bigHit + ' of ' + l.bigN + '</span>' : '') + '<span class="gbar"><i style="--w:' + (l.hit / l.n * 100).toFixed(1) + '%"></i><em style="left:' + (l.mktHit / l.n * 100).toFixed(1) + '%"></em></span>'); });
+    const statRows = PROOF_STATS.filter(([f]) => st[f]).map(([f, lab]) => { const x = st[f], better = (x.maeSeason - x.mae) / x.maeSeason; return { stat: lab, n: x.n, mae: x.mae, ms: x.maeSeason, m5: x.maeLast5, gain: better * 100, bias: x.bias, _mae: x.mae.toFixed(2), _ms: x.maeSeason.toFixed(2), _m5: x.maeLast5.toFixed(2), _gain: sign(better * 100, 1) + '%', _bias: sign(x.bias, 2), _n: x.n.toLocaleString() }; });
+    const days = X.days.slice().reverse();
+    S.proofDay = S.proofDay && days.includes(S.proofDay) ? S.proofDay : days[0];
+    view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="lede">Can it actually predict? Every NBA game this season (' + X.games + ' so far) re-run using only the games played before it, and set against the betting lines that existed before tip-off.</p>' +
+      '<p class="small">Each projection uses only earlier games, and the players who sat stand in for that day’s injury report. The model’s overall settings (how much recent games count, the blend weights) were tuned on this season, so this is close to, not exactly, what the site would have shown. The <a href="#nba-record">Record</a> page has the predictions actually locked before tip-off. Closing lines: DraftKings, through ESPN. Player-prop lines: Polymarket, from Dec 16 (no earlier prop lines exist in the site’s sources).</p></section>' +
+      '<section class="inv"><h2>Against<br>the lines</h2>' + toc(gameRows, 'm') + '</section>' +
+      '<section><h2>Player props<br>vs Polymarket</h2>' + (pn ? '<p class="lede">At Polymarket’s most central line before tip-off, our side won ' + ph + ' of ' + pn + ' (' + P(ph / pn) + '); Polymarket’s favored side won ' + pmh + ' (' + P(pmh / pn) + '). Where we disagreed by 10+ points: ' + pbh + ' of ' + pbn + '.</p><p class="small">Only players who played. The bar is our side’s win rate; the mark is Polymarket’s favored side. Small samples so far: Polymarket lines only go back to Dec 16.</p>' + toc(propRows, 'm') : '<p class="lede">No Polymarket prop lines in the replay yet.</p>') + '</section>' +
+      '<section class="inv"><h2>Every stat</h2><p class="small">Average miss of our projection against his season average and his last-5 average going into the game, each using only earlier games. “Better” is how much smaller our miss is than the season average’s. Bias: positive means we projected too high.</p>' +
+      table('pfstats', [{ k: 'stat', l: 'Stat', ns: 1 }, { k: 'n', l: 'Projections', n: 1 }, { k: 'mae', l: 'Our miss', n: 1 }, { k: 'ms', l: 'Season avg', n: 1 }, { k: 'm5', l: 'Last 5', n: 1 }, { k: 'gain', l: 'Better', n: 1 }, { k: 'bias', l: 'Bias', n: 1 }], statRows) + '</section>' +
+      '<section><h2>Game by game</h2><label class="pfpick">Date <select id="pfday">' + days.map(d => '<option value="' + d + '"' + (d === S.proofDay ? ' selected' : '') + '>' + fmtDate(d, true) + '</option>').join('') + '</select></label><div id="pfgames"><p class="loading">Loading</p></div></section>';
+    const sel = document.getElementById('pfday');
+    sel.addEventListener('change', () => { S.proofDay = sel.value; renderProofDay(L, sel.value); });
+    renderProofDay(L, S.proofDay);
+  }
+  async function renderProofDay(L, day) {
+    const el = document.getElementById('pfgames'); if (!el) return;
+    el.innerHTML = '<p class="loading">Loading</p>';
+    const doc = await fetchJSON('data/proof/nba-' + day + '.json').catch(() => null);
+    if (!doc || document.getElementById('pfday')?.value !== day) return;
+    const cell = (x, f) => {
+      if (!x) return '<td class="n">–</td>';
+      const [proj, act, , , line, mid, pov] = x;
+      let cls = '', ln = '';
+      if (line != null) { const over = pov >= 0.5, won = over ? act > line : act < line; cls = won ? ' t-g1' : ' t-r1'; ln = '<small>' + (over ? 'o' : 'u') + line + '</small>'; }
+      return '<td class="n pf' + cls + '"><b>' + fmt1(act) + '</b><small>proj ' + fmt1(proj) + '</small>' + ln + '</td>';
+    };
+    const cols = ['pts', 'reb', 'ast', 'pra', 'tpm'];
+    el.innerHTML = doc.games.map((g, i) => {
+      const m = g.final.hs - g.final.as, t = g.final.hs + g.final.as, sp = g.line.sp, lt = g.line.tot;
+      const mm = g.model.margin, fav = (v, home) => (v >= 0 ? home : g.a);
+      const atsTxt = sp != null ? (Math.abs(mm + sp) >= 2 ? ' · model took ' + (mm > -sp ? g.h : g.a) + ' ' + ((m + sp === 0) ? '(push)' : (m + sp > 0) === (mm > -sp) ? '✓' : '✗') : '') : '';
+      const ouTxt = lt != null && Math.abs(g.model.total - lt) >= 3 ? ' · model ' + (g.model.total > lt ? 'over' : 'under') + ' ' + ((t === lt) ? '(push)' : (t > lt) === (g.model.total > lt) ? '✓' : '✗') : '';
+      const head = '<h3>' + esc(g.a) + ' at ' + esc(g.h) + ' <small>' + esc(g.h) + ' ' + g.final.hs + ', ' + esc(g.a) + ' ' + g.final.as + '</small></h3>' +
+        '<p class="small pfline"><span>Closing line: ' + (sp != null ? esc(g.h) + ' ' + (sp > 0 ? '+' : '') + sp + ', total ' + lt : 'none saved') + '</span><span>Model: ' + esc(mm >= 0 ? g.h : g.a) + ' by ' + fmt1(Math.abs(mm)) + ', total ' + fmt1(g.model.total) + '</span><span>Final: ' + esc(m >= 0 ? g.h : g.a) + ' by ' + Math.abs(m) + ', total ' + t + atsTxt + ouTxt + '</span></p>';
+      const ps = g.players.slice().sort((a, b) => b.min - a.min);
+      const tb = '<div class="tw"><table class="pft"><thead><tr><th>Player</th><th class="n">Min</th>' + cols.map(f => '<th class="n">' + esc(({ pts: 'Pts', reb: 'Reb', ast: 'Ast', pra: 'P+R+A', tpm: '3PM' })[f]) + '</th>').join('') + '</tr></thead><tbody>' +
+        ps.map(p => '<tr><td>' + esc(p.n) + ' <small class="tm">' + esc(p.tm) + '</small></td><td class="n">' + p.min + '</td>' + cols.map(f => cell(p.s[f], f)).join('') + '</tr>').join('') + '</tbody></table></div>';
+      return '<div class="pfg">' + head + '<button type="button" class="pfbtn" data-pfgame="' + i + '" aria-expanded="' + (i === 0) + '">Players</button><div id="pf-' + i + '"' + (i === 0 ? '' : ' hidden') + '>' + tb + '</div></div>';
+    }).join('') + '<p class="small">Each cell: what he finished with, our projection, and Polymarket’s line where there was one (o = we had the over, u = the under). Green: our side won; red: it lost.</p>';
+  }
   /* ---------- RECORD: predictions against outcomes ---------- */
   async function loadLedger() {
     if (S.ledger) return S.ledger;
@@ -1004,7 +1067,7 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('button,[data-lg]'); if (!b) return;
     const L = S.L[S.lg];
-    if (b.dataset.lg) { e.preventDefault(); const page = (location.hash.match(/^#(?:nba|nfl)-(games|matchups|locks|record|teams|players|accuracy)/) || [])[1]; go(b.dataset.lg + (page ? '-' + page : '')); return; }
+    if (b.dataset.lg) { e.preventDefault(); const page = (location.hash.match(/^#(?:nba|nfl)-(games|matchups|locks|record|proof|teams|players|accuracy)/) || [])[1]; go(b.dataset.lg + (page ? '-' + page : '')); return; }
     if (b.dataset.sort) { sortTable(b.dataset.sort, b.dataset.k); return; }
     if (b.dataset.split) {
       const sp = b.dataset.split === 'q' ? S.Q[S.lg].split : S.pageSplit;
@@ -1016,6 +1079,7 @@
     if (b.dataset.fact != null) { const f = S.facts[S.lg][+b.dataset.fact]; S.Q[S.lg] = JSON.parse(JSON.stringify(Object.assign({}, f.Q, { limit: 10 }))); $('#q').value = ''; $('#parsenote').textContent = ''; renderBuilder(L); renderResult(L); $('#result').scrollIntoView({ block: 'start' }); return; }
     if (b.id === 'morefacts') { renderFacts(L, true); return; }
     if (b.dataset.rec) { S.recSrc = b.dataset.rec; renderRecord(L); return; }
+    if (b.dataset.pfgame != null) { const el = document.getElementById('pf-' + b.dataset.pfgame); if (el) el.toggleAttribute('hidden'); b.setAttribute('aria-expanded', el && !el.hidden); return; }
     if (b.dataset.mus || b.dataset.mut) { if (b.dataset.mus) S.muSide = b.dataset.mus; if (b.dataset.mut) S.muStat = b.dataset.mut; const y = window.scrollY; renderMatchups(L).then(() => window.scrollTo(0, y)); return; }
     if (b.dataset.recday) { S.recDay = b.dataset.recday; const y = window.scrollY; renderRecord(L).then(() => window.scrollTo(0, y)); return; }
     if (b.dataset.pstat) {

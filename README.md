@@ -108,3 +108,17 @@ designation replaces ESPN's (Out, Doubtful, Questionable, Probable; Available cl
 status, so a parsing miss can't mark an injured player healthy. Rows that match no player are long-term absentees with no games
 this season. `injuries.json` → `nba.official` records which report was used. stats.nba.com and cdn.nba.com refuse cloud servers,
 so play-by-play and tracking data aren't available from the scheduled environment.
+
+## Proof page (season replay against the lines)
+
+`pipeline/proof.js` re-runs every NBA game this season with only the games played before its date (the players who sat stand in
+for the injury report) and sets it against the lines that existed before tip-off: closing DraftKings spread and total for every
+game (`pipeline/cache/nba_lines.csv`) and Polymarket's most central player-prop line from Dec 16 on (`pipeline/cache/markets/`).
+Per game and per player/stat it stores projection, actual, his season and last-5 averages going in, and Polymarket's line and our
+chance there (`site/data/proof/nba-<date>.json`); `index.json` summarizes winners, ATS and totals records against the closing lines,
+average misses, and per-stat accuracy against simple baselines. The model's global settings were tuned on this season, so the
+replay is close to, not exactly, what the site would have shown; the Record page holds the exact live predictions.
+
+Usage rate, assist %, rebound % and turnover % are computed from box scores (Basketball-Reference definitions); the blend has a
+seventh estimate, the usage shift: when rotation teammates sit, their plays go to the players left in proportion to the plays each
+uses.
