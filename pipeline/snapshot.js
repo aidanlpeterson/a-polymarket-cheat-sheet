@@ -135,7 +135,7 @@ function candidates(L, H, lg, g) {
     const pm0 = (mk.ml.bid + mk.ml.ask) / 2, homeFirst = mk.ml.team === hA, pmH = homeFirst ? pm0 : 1 - pm0;
     const pH = sigm(V.ml.b[0] + V.ml.b[1] * lgt(pmH) + V.ml.b[2] * (lgt(PB.Phi(O.margin / sd)) - lgt(pmH)));
     const pFirst = homeFirst ? pH : 1 - pH;
-    [[mk.ml.team, pFirst, mk.ml.ask, pm0], [mk.ml.other, 1 - pFirst, 1 - mk.ml.bid, 1 - pm0]].forEach(([t, p, price, pm]) => side({ type: 'ml', team: t, p: +p.toFixed(4), price, pm: +pm.toFixed(4), modelP: +(t === hA ? PB.Phi(O.margin / sd) : 1 - PB.Phi(O.margin / sd)).toFixed(4),
+    [[mk.ml.team, pFirst, mk.ml.ask, pm0], [mk.ml.other, 1 - pFirst, 1 - mk.ml.bid, 1 - pm0]].forEach(([t, p, price, pm]) => side({ type: 'ml', team: t, proj: r1(t === hA ? O.margin : -O.margin), p: +p.toFixed(4), price, pm: +pm.toFixed(4), modelP: +(t === hA ? PB.Phi(O.margin / sd) : 1 - PB.Phi(O.margin / sd)).toFixed(4),
       label: L.teams[t === hA ? g.h : g.a].nick + ' to win', why: 'Model has ' + (O.margin >= 0 ? hA : aA) + ' by ' + Math.abs(O.margin).toFixed(1) + '; Polymarket prices ' + t + ' at ' + Math.round(pm * 100) + '%' }));
   }
   // spreads
@@ -144,13 +144,13 @@ function candidates(L, H, lg, g) {
     const pH = sigm(V.spread.b[0] + V.spread.b[1] * lgt(pmH) + V.spread.b[2] * (O.margin + homeLine) / sd);
     const pFirst = s.team === hA ? pH : 1 - pH, other = s.team === hA ? aA : hA, oLine = -s.line;
     const fmtL = l => (l > 0 ? '+' : '') + l;
-    [[s.team, s.line, pFirst, s.ask, pm0], [other, oLine, 1 - pFirst, 1 - s.bid, 1 - pm0]].forEach(([t, l, p, price, pm]) => side({ type: 'spread', team: t, line: l, p: +p.toFixed(4), price, pm: +pm.toFixed(4),
+    [[s.team, s.line, pFirst, s.ask, pm0], [other, oLine, 1 - pFirst, 1 - s.bid, 1 - pm0]].forEach(([t, l, p, price, pm]) => side({ type: 'spread', team: t, line: l, proj: r1(t === hA ? O.margin : -O.margin), p: +p.toFixed(4), price, pm: +pm.toFixed(4),
       label: L.teams[t === hA ? g.h : g.a].nick + ' ' + fmtL(l), why: 'Model margin ' + (O.margin >= 0 ? hA + ' by ' : aA + ' by ') + Math.abs(O.margin).toFixed(1) + ' against a line of ' + t + ' ' + fmtL(l) }));
   });
   // totals
   if (V.total && V.total.use) mk.totals.filter(tight).forEach(s => {
     const pm = (s.bid + s.ask) / 2, pO = sigm(V.total.b[0] + V.total.b[1] * lgt(pm) + V.total.b[2] * (O.total - s.line) / tsd);
-    [['Over', pO, s.ask, pm], ['Under', 1 - pO, 1 - s.bid, 1 - pm]].forEach(([w, p, price, pmm]) => side({ type: 'total', pick: w, line: s.line, p: +p.toFixed(4), price, pm: +pmm.toFixed(4),
+    [['Over', pO, s.ask, pm], ['Under', 1 - pO, 1 - s.bid, 1 - pm]].forEach(([w, p, price, pmm]) => side({ type: 'total', pick: w, line: s.line, proj: r1(O.total), p: +p.toFixed(4), price, pm: +pmm.toFixed(4),
       label: w + ' ' + s.line + ' total points', why: 'Model total ' + O.total.toFixed(1) + ' against ' + s.line }));
   });
   // player props (chance he plays included: a player who sits resolves "No")
@@ -174,7 +174,7 @@ function candidates(L, H, lg, g) {
     else { const w = W[s.rel.grade] ?? 0; if (!w) return; p = pm + w * (pModel - pm); }
     const lab = L.stat.player.get(pr.stat).label.toLowerCase(), nm = L.players[pi].n;
     const whyFor = (dir, mp) => 'Predicted ' + s.proj.toFixed(1) + ' (season ' + s.seasonAvg.toFixed(1) + ', last 5 ' + s.last5.toFixed(1) + '); model ' + Math.round(mp * 100) + '% ' + dir + (o.play < 0.99 ? ', counting a ' + Math.round(o.play * 100) + '% chance he plays' : '') + (o.gate.minNote ? '. ' + o.gate.minNote : '') + (o.gate.matesNote ? '. ' + o.gate.matesNote.split(';')[0] : '');
-    [['Over', p, pr.ask, pm, pModel], ['Under', 1 - p, 1 - pr.bid, 1 - pm, 1 - pModel]].forEach(([w2, q, price, pmm, mp]) => side({ type: 'prop', player: String(L.pids[pi]), name: nm, stat: pr.stat, pick: w2, line: pr.line, p: +q.toFixed(4), price, pm: +pmm.toFixed(4), modelP: +mp.toFixed(4), rel: s.rel.grade,
+    [['Over', p, pr.ask, pm, pModel], ['Under', 1 - p, 1 - pr.bid, 1 - pm, 1 - pModel]].forEach(([w2, q, price, pmm, mp]) => side({ type: 'prop', player: String(L.pids[pi]), name: nm, stat: pr.stat, pick: w2, line: pr.line, proj: r1(s.proj), p: +q.toFixed(4), price, pm: +pmm.toFixed(4), modelP: +mp.toFixed(4), rel: s.rel.grade,
       label: nm + ' ' + w2.toLowerCase() + ' ' + pr.line + ' ' + lab, why: whyFor(w2.toLowerCase(), mp) }));
   });
   return out;
@@ -217,7 +217,8 @@ function candidates(L, H, lg, g) {
   const doc = { day, made: new Date(now).toISOString(), priced: all.length, rule: { minP: MIN_P, minEdge: MIN_EDGE }, picks, gaps };
   fs.writeFileSync(f, JSON.stringify(doc));
   const ix = JSON.parse(fs.readFileSync(path.join(LDIR, 'index.json'))); ix.locks = ix.locks || {};
-  ix.locks[lg] = [...new Set((ix.locks[lg] || []).concat(day))].sort();
+  // every day that has a saved locks file (the ledger step rewrites this index, so rebuild it from disk)
+  ix.locks[lg] = fs.readdirSync(LDIR).filter(x => x.startsWith('locks-' + lg + '-') && x.endsWith('.json')).map(x => x.slice(6 + lg.length + 1, -5)).sort();
   fs.writeFileSync(path.join(LDIR, 'index.json'), JSON.stringify(ix));
   console.log(lg, 'locks for', day, ':', pool.length, 'qualify;', picks.map(p => p.label + ' p' + p.p + ' limit ' + p.limit + ' edge ' + p.edgeL).join(' | '));
 });

@@ -564,8 +564,8 @@
     if (gi < 0) return null;
     const g = L.games[gi], home = g.hs, away = g.as;
     let won, act = null;
-    if (p.type === 'ml') won = (p.team === hA ? home - away : away - home) > 0;
-    else if (p.type === 'spread') { const m = (p.team === hA ? home - away : away - home) + p.line; if (m === 0) return { push: true }; won = m > 0; }
+    if (p.type === 'ml') { act = p.team === hA ? home - away : away - home; won = act > 0; }
+    else if (p.type === 'spread') { act = p.team === hA ? home - away : away - home; const m = act + p.line; if (m === 0) return { push: true }; won = m > 0; }
     else if (p.type === 'total') { const t = home + away; if (t === p.line) return { push: true }; won = p.pick === 'Over' ? t > p.line : t < p.line; act = t; }
     else {
       const pi = L.pidIndex.get(p.player), row = pi != null ? L.playerRows[pi].find(r => r.g === gi) : null;
@@ -598,6 +598,35 @@
       '<span class="gbar"><i style="--w:' + (p.modelP * 100).toFixed(1) + '%"></i><em style="left:' + (p.pm * 100).toFixed(1) + '%"></em></span>';
     return row(esc(p.label), sign((p.modelP - p.pm) * 100, 0) + '<small>pts</small>', det, p.player ? playerHref(L, L.pidIndex.get(p.player)) : null);
   }
+  /* ---------- Locks record: every past lock, projection against outcome, and the locks-only tally ---------- */
+  const projOf = p => p.proj != null ? p.proj : (m => m ? +m[1] : null)(/Predicted (-?[\d.]+)/.exec(p.why || ''));
+  function lockBar(proj, act, line, won) {
+    if (proj == null || act == null || line == null || act < 0) return '';
+    const top = Math.max(proj, act, line, 1) * 1.2, at = v => (Math.max(0, v) / top * 100).toFixed(1) + '%';
+    return '<span class="gbar lbar ' + (won ? 'won' : 'lost') + '"><i style="--w:' + at(act) + '"></i><em style="left:' + at(proj) + '"></em><b class="ln" style="left:' + at(line) + '"></b></span>';
+  }
+  function recordRow(L, p, g) {
+    const proj = projOf(p), act = g.act, won = g.won;
+    const unit = p.type === 'prop' ? '' : p.type === 'total' ? ' points' : ' point margin';
+    const lineTxt = p.type === 'prop' || p.type === 'total' ? p.pick.toLowerCase() + ' ' + p.line : p.type === 'spread' ? (p.line > 0 ? '+' : '') + p.line : 'to win';
+    const mid = p.mid ?? p.lockedAt ?? p.cost;
+    const det = '<span>Projected <b>' + (proj != null ? fmt1(proj) : '–') + '</b>' + unit + ' · finished <b>' + (act != null ? fmt1(act) : (p.type === 'prop' ? 'did not play' : '–')) + '</b> · ' + esc(lineTxt) + '</span>' +
+      '<span>Our chance ' + P(p.p) + ' vs Polymarket ' + P(mid) + ' when it locked; ' + sign(g.units, 2) + ' units</span>' +
+      '<span>' + esc(p.game.split(':')[1].replace('@', ' at ')) + '</span>' + (p.type === 'prop' || p.type === 'total' ? lockBar(proj, act, p.line, won) : '');
+    const lbl = esc(p.label) + ' <span class="mtag ' + (won ? 't-g2' : 't-r2') + '">' + (won ? 'Won' : 'Lost') + '</span>';
+    return row(lbl, act != null ? fmt1(act) + (proj != null ? '<small>proj ' + fmt1(proj) + '</small>' : '') : '–', det, p.player ? playerHref(L, L.pidIndex.get(p.player)) : null);
+  }
+  function lockRecord(L, docs, graded, won, units, expW) {
+    const n = graded.length;
+    if (!n) return '<section><h2>Locks record</h2><p class="lede">Nothing graded yet. Picks are graded here once their games are final.</p></section>';
+    const days = [...new Set(graded.map(x => x.d.day))].sort().reverse();
+    const tally = xs => { const w = xs.filter(x => x.g.won).length; return w + '–' + (xs.length - w); };
+    return '<section><h2>Locks record</h2>' +
+      '<div class="tally"><div><b>' + tally(graded) + '</b><i class="tl">record</i></div><div><b>' + PC(won / n) + '</b><i class="tl">of locks won</i></div><div><b>' + sign(units, 1) + '</b><i class="tl">units</i></div></div>' +
+      '<p class="small">Locks only: this record counts nothing but the picks listed as locks, and is separate from every other percentage on the site. Our chances on these ' + n + ' picks added up to ' + expW.toFixed(1) + ' expected wins; ' + won + ' won. Units: one unit staked per pick at Polymarket’s price when it locked.</p>' +
+      '<div class="legend"><span><i class="sw fillw"></i>What he finished with (green won, red lost)</span><span><i class="sw markp"></i>Our projection</span><span><i class="sw markl"></i>The line</span></div>' +
+      days.map(d => { const xs = graded.filter(x => x.d.day === d); return '<h3>' + fmtDate(d, true) + ' <small>' + tally(xs) + '</small></h3>' + toc(xs.map(x => recordRow(L, x.p, x.g)), 'm'); }).join('') + '</section>';
+  }
   async function renderLocks(L) {
     view.innerHTML = '<section><h1 class="mast">Locks</h1><p class="loading">Loading the day’s picks</p></section>';
     const docs = await loadLocks(L.lg);
@@ -615,13 +644,8 @@
       '<p class="small">Polymarket’s chance is the middle of its order book; the buy-now price sits a cent or two above it. Ranked by edge, the gap between our chance and theirs. Picks freeze when their game tips off. ' + (today && today.made ? 'Checked ' + esc(new Date(today.made).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (today.priced ? ' against ' + today.priced.toLocaleString() + ' Polymarket prices.' : '.') : '') + '</p></section>' +
       (picks.length ? '<section class="inv">' + toc(picks.map((p, i) => pickRow(L, p, i, gradePick(L, p))), 'm') +
         '<p class="small">The bar is our chance; the mark is Polymarket’s. The gap is the edge. Edges of 1 to 5 points are what a real edge looks like: they pay off over many picks, not every night.</p></section>' : '') +
-      (gaps.length ? '<section><h2>Biggest<br>disagreements</h2><p class="small">Where the model alone differs most from Polymarket’s price, on sides it gives 50% or better. Not all are picks: most of these stats rate Fair, so the model’s view is heavily discounted before it counts.</p>' + toc(gaps.map(p => gapRow(L, p)), 'm') + '</section>' : '') +
-      '<section class="inv"><h2>Locks record</h2>' + (graded.length ? toc([
-        row('Picks graded', graded.length + '', '<span>' + won + ' won, ' + (graded.length - won) + ' lost</span>'),
-        row('Expected wins', expW.toFixed(1), '<span>what our chances said; compare with ' + won + ' actual</span>'),
-        row('Return', sign(units, 2) + '<small>units</small>', '<span>one unit per pick at Polymarket’s price when it locked</span>')], 'm') +
-        '<h3>Every graded pick</h3>' + toc(graded.slice().reverse().slice(0, 40).map(x => pickRow(L, x.p, null, x.g)), 'm')
-        : '<p class="lede">Nothing graded yet. Today’s picks are graded here once their games are final.</p>') + '</section>' +
+      lockRecord(L, docs, graded, won, units, expW) +
+      (gaps.length ? '<section class="inv"><h2>Biggest<br>disagreements</h2><p class="small">Where the model alone differs most from Polymarket’s price, on sides it gives 50% or better. Not all are picks: most of these stats rate Fair, so the model’s view is heavily discounted before it counts.</p>' + toc(gaps.map(p => gapRow(L, p)), 'm') + '</section>' : '') +
       '<section><h2>Why no spreads,<br>totals or winners</h2><p class="lede">Game lines were tested first. Across the season, once you know the closing betting line, the model’s disagreement with it hasn’t predicted results, so it gets no say there. A pick on those markets would just be the market’s own number.</p>' +
       toc([typeRow('ml', 'Winners (moneyline)'), typeRow('spread', 'Spreads'), typeRow('total', 'Totals')], 'm') +
       '<p class="small">Player props are where value can exist: Polymarket’s prop books are thin, and the model’s player percentages tested well (see Record). Props can’t yet be tested against Polymarket’s own past prices, so the model is blended toward the price: halfway for High-reliability stats, a third for Good, a fifth for Fair. That discount is why a 20-point disagreement can end up a 4-point edge. Every day’s prop prices are being saved so that blend can be fitted from results. ' + (L.lg === 'nfl' ? 'Polymarket lists no NFL player props, so NFL locks come only from game lines, which currently show no edge.' : '') + '</p></section>';

@@ -192,6 +192,20 @@ section:not(.inv) .dbar i.pos{background:#3fbf78}section:not(.inv) .dbar i.neg{b
 .e0{background:var(--fg)}.e1{background:color-mix(in srgb,var(--fg) 72%,var(--bg))}.e2{background:color-mix(in srgb,var(--fg) 50%,var(--bg))}
 .e3{background:color-mix(in srgb,var(--fg) 32%,var(--bg))}.e4{background:color-mix(in srgb,var(--fg) 18%,var(--bg))}.e5{background:var(--good)}
 .legend .sw{display:inline-block;width:12px;height:12px;border:1px solid var(--fg);margin-right:7px;vertical-align:-1px}
+/* locks record */
+.tally{display:flex;flex-wrap:wrap;gap:12px 56px;margin:6px 0 18px}
+.tally div{display:flex;flex-direction:column}
+.tally b{font-size:clamp(48px,7vw,88px);font-weight:300;letter-spacing:-.03em;line-height:1}
+.tally .tl{font-style:normal;font-size:14px;font-weight:300;margin-top:6px}
+.lbar{height:6px}.lbar i{height:6px}
+.lbar.won i{background:#3fbf78}.lbar.lost i{background:#ef6b5e}
+.inv .lbar.won i{background:var(--good)}.inv .lbar.lost i{background:var(--bad)}
+.lbar em{width:3px;margin-left:-1.5px;top:-7px;bottom:-7px}
+.lbar b.ln{position:absolute;top:-9px;bottom:-9px;width:0;border-left:2px dashed currentColor}
+.legend .sw.fillw{background:linear-gradient(90deg,#3fbf78 50%,#ef6b5e 50%);border:0}
+.legend .sw.markp{width:3px;background:currentColor;border:0}
+.legend .sw.markl{width:0;border:0;border-left:2px dashed currentColor}
+h3 small{font-size:.7em;font-weight:300;margin-left:10px}
 /* record */
 section>.seg{margin:4px 0 24px}
 .game-rec{margin:30px 0 0}
