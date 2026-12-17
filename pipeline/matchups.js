@@ -17,6 +17,7 @@ fs.mkdirSync(LDIR, { recursive: true });
 const r1 = x => x == null ? null : Math.round(x * 10) / 10, r3 = x => x == null ? null : Math.round(x * 1000) / 1000;
 const now = Date.now(), nowIso = new Date(now).toISOString();
 const MM = read('matchup_model.json'), cal = read('calibration.json'), inj = read('injuries.json');
+const LEARN = fs.existsSync(path.join(SITE, 'data', 'learning.json')) ? read('learning.json') : {};
 const markets = fs.existsSync(path.join(SITE, 'data', 'markets.json')) ? read('markets.json') : null;
 const plain = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, '').replace(/\b(jr|sr|ii|iii|iv)\b/g, '').trim();
 const keyOf = (L, g) => g.d + ':' + L.teams[g.a].a + '@' + L.teams[g.h].a;
@@ -61,7 +62,7 @@ function entriesFor(L, H, lg, g) {
     ms.forEach(m => {
       const s = o.pr && o.pr.stats.find(x => x.f === m.f);
       const e = { k: key + ':' + L.pids[pi] + ':' + m.f, g: key, d: g.d, t: g.t || null, p: String(L.pids[pi]), n: L.players[pi].n, tm: L.teams[L.players[pi].t].a, opp: L.teams[m.opp].a,
-        home: g.h === L.players[pi].t ? 1 : 0, f: m.f, flag: m.flag, boost: r3(m.boost), oppPart: r3(m.oppPart), formPart: r3(m.formPart), B: r1(m.B), L5: r1(m.L5),
+        home: g.h === L.players[pi].t ? 1 : 0, f: m.f, flag: m.flag, boost: r3(m.boost), boost0: r3(m.boost0), oppPart: r3(m.oppPart), formPart: r3(m.formPart), B: r1(m.B), L5: r1(m.L5),
         O: r3(m.O), oN: m.oN, rank: m.rank, of: m.of, grp: m.grp, top: m.top ? 1 : 0, gp: m.n,
         proj: s ? r1(s.proj) : null, play: r3(play), st: st && st.st !== 'cleared' ? st.st : null };
       // market check (NBA props): matchup-adjusted chance at Polymarket's most central line, against its price
@@ -110,7 +111,7 @@ function nflReference(L, g) {
 const page = { made: nowIso, thresh: MM.thresh, oppMin: MM.oppMin, model: {}, confirm: {}, nba: null, nfl: null };
 ['nba', 'nfl'].forEach(lg => {
   const D = read(lg + '.json'), H = PB.buildHist(lg, read(lg + '_hist.json'));
-  const L = PB.prepare(D); L.cal = cal[lg]; L.mm = MM[lg]; L.mmMeta = MM; PB.setInjuries(L, inj[lg]);
+  const L = PB.prepare(D); L.cal = cal[lg]; L.mm = MM[lg]; L.mmMeta = MM; L.learn = LEARN[lg] || null; PB.setInjuries(L, inj[lg]);
   page.model[lg] = Object.fromEntries(Object.entries(MM[lg]).map(([f, m]) => [f, { use: m.use, fav: m.fav, unfav: m.unfav, test: m.test, label: (L.stat.player.get(f) || { label: f === 'pra' ? 'Pts + Reb + Ast' : f }).label }]));
   page.model[lg].seasons = MM.seasons[lg];
   page.confirm[lg] = cal[lg].matchup || null;

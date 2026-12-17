@@ -104,8 +104,9 @@ function run(lg) {
         if (lg === 'nba') { a.pra = a.pts + a.reb + a.ast; a.pr = a.pts + a.reb; a.pa = a.pts + a.ast; a.ra = a.reb + a.ast; a.stocks = a.stl + a.blk; const t = [a.pts, a.reb, a.ast, a.stl, a.blk].filter(x => x >= 10).length; a.fp = a.pts + 1.25 * a.reb + 1.5 * a.ast + 2 * a.stl + 2 * a.blk - 0.5 * a.tov + 0.5 * a.tpm + 1.5 * (t >= 2) + 3 * (t >= 3); }
         else { a.scrim = (a.ryds || 0) + (a.recyds || 0); a.tds = (a.rtd || 0) + (a.rectd || 0); a.kpts = 3 * (a.fgm || 0) + (a.xpm || 0); }
         const muUse = new Set(PB.matchupStats(L));
+        const minsH = L.playerRows[pi].map(r => r[PB.SNAPF[lg]] || 0);
         pr.stats.forEach(s => { const { D, steps, ...ing } = s; const m = muUse.has(s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
-          recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, mb: m ? m.boost : 0, mflag: m ? m.flag : null, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
+          recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, mb: m ? m.boost : 0, mins: minsH, mflag: m ? m.flag : null, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
       });
     });
   });
@@ -147,43 +148,74 @@ function run(lg) {
     const pl = logit2(evts(set, { b: bb, bw: best.bw, wPrev: best.wPrev }, bestCfg), e => lg_(e.p));
     return { b: +bb.toFixed(3), bw: best.bw, wPrev: best.wPrev, pa: +pl.a.toFixed(4), pc: +pl.c.toFixed(4) };
   };
-  // matchup confirmation: the five-season matchup model is a fixed hypothesis; on this season's walk-forward, fit the
-  // calibration on the first half with and without the matchup boost and compare on the second half. Adopt it into the
-  // projections for a stat only if it lowers the test log loss there by a real margin (0.001 or more).
+  // ---- the ensemble ("several minds"): per stat, learn how much weight each estimate gets (non-negative, summing to 1)
+  // by minimizing scaled squared error on the fit part of each cut. At each of the three cuts below, the stat is graded
+  // both ways (original model, and the blend with its own refit calibration). The blend is adopted only if it lowers
+  // test log loss on average by 0.001+, wins on at least 2 of 3 cuts, passes at least as many accuracy checks, and doesn't
+  // lose skill against the player's own hit rate (averaged over the cuts).
+  // Production weights are then refit on the whole season. The matchup boost is one of the estimates (mu).
+  const K = PB.ESTIMATORS.length;
+  const dot = (E, w) => E.reduce((a, v, i) => a + w[i] * v, 0);
+  const simplexFit = set => {
+    const X = set.map(r => r.E), Y = set.map(r => r.actual), M = set.map(r => r.mates);
+    let w = new Array(K).fill(1 / K);
+    const sc = Math.max(mean(Y), 0.2), lr = 0.5;
+    for (let it = 0; it < 400; it++) {
+      const g = new Array(K).fill(0);
+      X.forEach((x, j) => { const e = (M[j] * dot(x, w) - Y[j]) / sc; x.forEach((v, i) => g[i] += 2 * e * M[j] * v / sc); });
+      const gm = Math.max(...g.map(Math.abs)) || 1;
+      w = w.map((wi, i) => wi * Math.exp(-lr * g[i] / gm));
+      const t = w.reduce((a, b) => a + b, 0); w = w.map(v => v / t);
+    }
+    return w.map(v => +v.toFixed(4));
+  };
+  const withW = (set, w) => set.map(r => r.E && r.E[0] > 0 ? Object.assign({}, r, { mates: r.mates * dot(r.E, w) / r.E[0] }) : r);
+  Object.values(byStat).forEach(rs => rs.forEach(r => { const E = PB.estimatorsFrom(r.s, bestCfg, { mins: r.mins, mb: r.mb }); r.E = E ? PB.ESTIMATORS.map(k => E[k] != null && isFinite(E[k]) ? E[k] : E.base) : null; }));
+  out.ens = { adopt: [], w: {}, stats: {}, estimators: PB.ESTIMATORS };
+  // matchup flags on this season's walk-forward (a report; the matchup estimate competes inside the blend)
   out.matchup = { adopt: [], stats: {} };
   if (MM) Object.entries(MM[lg]).forEach(([f, m]) => {
     if (!m.use || !byStat[f]) return;
-    const rs = byStat[f], fit = rs.filter(r => r.day < split), test = rs.filter(r => r.day >= split);
-    const withM = set => set.map(r => Object.assign({}, r, { mates: r.mates * (1 + r.mb) }));
-    if (fit.length < 200 || test.length < 200) return;
-    const p0 = fitStat(fit), p1 = fitStat(withM(fit));
-    const e0 = evts(test, p0, bestCfg), e1 = evts(withM(test), p1, bestCfg);
-    const ll0 = logloss(e0), ll1 = logloss(e1);
-    const mae = (set, pf) => mean(set.map(r => Math.abs(PB.predict(r.s, bestCfg, Object.assign({ muOnly: 1 }, pf), r.mates).mu - r.actual)));
-    const flagged = test.filter(r => r.mflag), fav = flagged.filter(r => r.mflag === 'fav'), unf = flagged.filter(r => r.mflag === 'unfav');
+    const test = byStat[f].filter(r => r.day >= split), flagged = test.filter(r => r.mflag), fav = flagged.filter(r => r.mflag === 'fav'), unf = flagged.filter(r => r.mflag === 'unfav');
     const beat = set => set.length ? +(set.filter(r => r.actual > r.base).length / set.length).toFixed(3) : null;
-    out.matchup.stats[f] = { n: test.length, withBoost: test.filter(r => r.mb).length, ll0: +ll0.toFixed(5), ll1: +ll1.toFixed(5), mae0: +mae(test, p0).toFixed(3), mae1: +mae(withM(test), p1).toFixed(3),
-      fav: { n: fav.length, beat: beat(fav) }, unfav: { n: unf.length, beat: beat(unf) }, neutral: { n: test.length - flagged.length, beat: beat(test.filter(r => !r.mflag)) } };
-    if (ll1 < ll0 - 0.001) out.matchup.adopt.push(f);
+    out.matchup.stats[f] = { n: test.length, withBoost: test.filter(r => r.mb).length, fav: { n: fav.length, beat: beat(fav) }, unfav: { n: unf.length, beat: beat(unf) }, neutral: { n: test.length - flagged.length, beat: beat(test.filter(r => !r.mflag)) } };
   });
-  out.matchup.adopt.forEach(f => byStat[f].forEach(r => { r.mates *= 1 + r.mb; }));
   // grade each stat at three different fit/test cut points; it must pass all three
   const cuts = [0.4, 0.5, 0.6].map(q => testDays[Math.floor(testDays.length * q)]);
+  const gradeOf = (ev, test, pf, cut) => {
+    const g = grade(ev, true);
+    g.mae = +mean(test.map(r => Math.abs(PB.predict(r.s, bestCfg, Object.assign({ muOnly: 1 }, pf), r.mates).mu - r.actual))).toFixed(3);
+    g.maeSeasonAvg = +mean(test.map(r => Math.abs(r.base - r.actual))).toFixed(3);
+    g.players = test.length; g.cut = cut;
+    g.pass = g.n >= 300 && g.ece <= 0.03 && g.maxbin <= 0.07 && g.skill > 0;
+    return g;
+  };
   Object.entries(byStat).forEach(([f, rs]) => {
-    const grades = cuts.map(cut => {
+    const canBlend = rs.filter(r => r.E && r.E[0] > 0).length >= rs.length * 0.9;
+    const runs = cuts.map(cut => {
       const fit = rs.filter(r => r.day < cut), test = rs.filter(r => r.day >= cut);
       if (fit.length < 50 || test.length < 50) return null;
-      const pf = fitStat(fit);
-      const g = grade(evts(test, pf, bestCfg), true);
-      g.mae = +mean(test.map(r => Math.abs(PB.predict(r.s, bestCfg, Object.assign({ muOnly: 1 }, pf), r.mates).mu - r.actual))).toFixed(3);
-      g.maeSeasonAvg = +mean(test.map(r => Math.abs(r.base - r.actual))).toFixed(3);
-      g.players = test.length; g.cut = cut;
-      g.pass = g.n >= 300 && g.ece <= 0.03 && g.maxbin <= 0.07 && g.skill > 0;
-      return g;
+      const pf = fitStat(fit), e0 = evts(test, pf, bestCfg);
+      const run = { g0: gradeOf(e0, test, pf, cut), ll0: logloss(e0), v1: null };
+      if (canBlend && fit.length >= 200) {
+        const w = simplexFit(fit.filter(r => r.E && r.E[0] > 0)), fit1 = withW(fit, w), test1 = withW(test, w), pf1 = fitStat(fit1), e1 = evts(test1, pf1, bestCfg);
+        run.v1 = { w, g: gradeOf(e1, test1, pf1, cut), ll: logloss(e1) };
+      }
+      return run;
     });
-    if (grades.some(g => !g)) return;
-    const all = fitStat(rs);
-    out.stats[f] = { b: all.b, bw: all.bw, wPrev: all.wPrev, pa: all.pa, pc: all.pc, pass: grades.every(g => g.pass), passes: grades.filter(g => g.pass).length, test: grades[1], cuts: grades.map(g => ({ cut: g.cut, n: g.n, ece: g.ece, maxbin: g.maxbin, skill: g.skill, pass: g.pass })) };
+    if (runs.some(r => !r)) return;
+    let adopt = false;
+    if (runs.every(r => r.v1)) {
+      const gains = runs.map(r => r.ll0 - r.v1.ll), p0 = runs.filter(r => r.g0.pass).length, p1 = runs.filter(r => r.v1.g.pass).length;
+      const sk0 = mean(runs.map(r => r.g0.skill || 0)), sk1 = mean(runs.map(r => r.v1.g.skill || 0));
+      adopt = mean(gains) >= 0.001 && gains.filter(x => x > 0).length >= 2 && p1 >= p0 && sk1 >= sk0 - 0.001;
+      out.ens.stats[f] = { gains: gains.map(x => +x.toFixed(5)), w: runs[1].v1.w, passes0: p0, passes1: p1, mae0: runs[1].g0.mae, mae1: runs[1].v1.g.mae, skill0: +sk0.toFixed(4), skill1: +sk1.toFixed(4), adopt };
+    }
+    let rsF = rs;
+    if (adopt) { const wAll = simplexFit(rs.filter(r => r.E && r.E[0] > 0)); out.ens.adopt.push(f); out.ens.w[f] = wAll; rsF = withW(rs, wAll); }
+    const grades = runs.map(r => adopt ? r.v1.g : r.g0);
+    const all = fitStat(rsF);
+    out.stats[f] = { b: all.b, bw: all.bw, wPrev: all.wPrev, pa: all.pa, pc: all.pc, pass: grades.every(g => g.pass), passes: grades.filter(g => g.pass).length, test: grades[1], blend: adopt, cuts: grades.map(g => ({ cut: g.cut, n: g.n, ece: g.ece, maxbin: g.maxbin, skill: g.skill, pass: g.pass })) };
   });
   // team model (NBA): margin and total
   {
@@ -225,13 +257,25 @@ function run(lg) {
   }
   return out;
 }
+// node backtest.js SITE RAW            both leagues in this process
+// node backtest.js SITE RAW nba        one league -> data/calibration.nba.part.json (run leagues in parallel)
+// node backtest.js SITE RAW --merge    combine the part files into calibration.json (keeps the closing-line 'value' section)
+const ONLY = process.argv[4];
+const CALF = path.join(SITE, 'data', 'calibration.json');
+if (ONLY === '--merge') {
+  const cur = fs.existsSync(CALF) ? JSON.parse(fs.readFileSync(CALF)) : {};
+  ['nba', 'nfl'].forEach(lg => { const pf = path.join(SITE, 'data', 'calibration.' + lg + '.part.json'); if (fs.existsSync(pf)) { cur[lg] = JSON.parse(fs.readFileSync(pf)); fs.unlinkSync(pf); } });
+  fs.writeFileSync(CALF, JSON.stringify(cur)); console.log('merged calibration'); process.exit(0);
+}
 const res = {};
-['nba', 'nfl'].forEach(lg => { const t = Date.now(); res[lg] = run(lg); console.log(lg, 'done in', ((Date.now() - t) / 1000).toFixed(0) + 's'); });
-fs.writeFileSync(path.join(SITE, 'data', 'calibration.json'), JSON.stringify(res));
-['nba', 'nfl'].forEach(lg => {
+(ONLY ? [ONLY] : ['nba', 'nfl']).forEach(lg => { const t = Date.now(); res[lg] = run(lg); console.log(lg, 'done in', ((Date.now() - t) / 1000).toFixed(0) + 's'); });
+if (ONLY) fs.writeFileSync(path.join(SITE, 'data', 'calibration.' + ONLY + '.part.json'), JSON.stringify(res[ONLY]));
+else { const cur = fs.existsSync(CALF) ? JSON.parse(fs.readFileSync(CALF)) : {}; Object.assign(cur, res); fs.writeFileSync(CALF, JSON.stringify(cur)); }
+Object.keys(res).forEach(lg => {
   console.log('\n' + lg.toUpperCase(), 'dates', res[lg].first, '→', res[lg].last, 'split', res[lg].split, '\ncfg', JSON.stringify(res[lg].cfg), JSON.stringify(res[lg].cfgCheck));
   Object.entries(res[lg].stats).forEach(([f, s]) => console.log((s.pass ? 'PASS ' : 'fail ') + s.passes + '/3 ' + f.padEnd(8), 'n', String(s.test.n).padStart(5), 'ece', s.test.ece.toFixed(3), 'max', s.test.maxbin.toFixed(3), 'skill', s.test.skill, 'mae', s.test.mae, 'vs', s.test.maeSeasonAvg, 'b', s.b, 'bw', s.bw, 'wp', s.wPrev, 'platt', s.pa, s.pc));
-  if (res[lg].matchup) { console.log('matchup adopt', JSON.stringify(res[lg].matchup.adopt)); Object.entries(res[lg].matchup.stats).forEach(([f, m]) => console.log('  matchup', f, JSON.stringify(m))); }
+  if (res[lg].ens) { console.log('ensemble adopt', JSON.stringify(res[lg].ens.adopt)); Object.entries(res[lg].ens.stats).forEach(([f, e]) => console.log('  ens', f.padEnd(7), e.adopt ? 'ADOPT' : '     ', 'w', JSON.stringify(e.w), 'll gain by cut', JSON.stringify(e.gains), 'passes', e.passes0, '->', e.passes1, 'skill', e.skill0, '->', e.skill1)); }
+  if (res[lg].matchup) Object.entries(res[lg].matchup.stats).forEach(([f, m]) => console.log('  matchup', f, JSON.stringify(m)));
   if (res[lg].team) console.log('team cuts', JSON.stringify(res[lg].team.cuts)), console.log('team win', JSON.stringify({ pass: res[lg].team.pass, n: res[lg].team.test.win.n, ece: res[lg].team.test.win.ece, skill: res[lg].team.test.win.skill, sd: res[lg].team.sdMargin }), 'total', JSON.stringify({ pass: res[lg].team.totPass, ece: res[lg].team.test.total.ece, sd: res[lg].team.sdTotal }));
   if (res[lg].market) console.log('market', JSON.stringify({ s: res[lg].market.s, pass: res[lg].market.pass, test: { n: res[lg].market.test.n, ece: res[lg].market.test.ece, skill: res[lg].market.test.skill }, fitEce: res[lg].market.fitGrade.ece }));
 });

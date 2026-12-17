@@ -61,9 +61,9 @@
   }
   async function loadLeague(lg, show) {
     if (S.L[lg]) return S.L[lg];
-    if (!S.extra) S.extra = Promise.all([fetchJSON('data/injuries.json').catch(() => null), fetchJSON('data/calibration.json').catch(() => null), fetchJSON('data/meta.json').then(m => (S.meta = m)).catch(() => null), fetchJSON('data/matchup_model.json').catch(() => null)]);
+    if (!S.extra) S.extra = Promise.all([fetchJSON('data/injuries.json').catch(() => null), fetchJSON('data/calibration.json').catch(() => null), fetchJSON('data/meta.json').then(m => (S.meta = m)).catch(() => null), fetchJSON('data/matchup_model.json').catch(() => null), fetchJSON('data/learning.json').catch(() => null)]);
     if (!S['p' + lg]) S['p' + lg] = Promise.all([fetchJSON('data/' + lg + '.json', show ? n => { const el = $('#loadmsg'); if (el) el.textContent = 'Loading ' + lg.toUpperCase() + ' game logs, ' + (n / 1e6).toFixed(1) + ' MB'; } : null), S.extra])
-      .then(([d, [inj, cal, , mm]]) => { const L = PB.prepare(d); L.cal = cal && cal[lg]; if (mm) { L.mm = mm[lg]; L.mmMeta = mm; } if (L.cal && cal.value) L.cal.value = cal.value; if (inj && inj[lg]) { PB.setInjuries(L, inj[lg]); L.injChecked = inj[lg].checked; } return (S.L[lg] = L); });
+      .then(([d, [inj, cal, , mm, learn]]) => { const L = PB.prepare(d); L.cal = cal && cal[lg]; if (mm) { L.mm = mm[lg]; L.mmMeta = mm; } if (learn) { L.learn = learn[lg] || null; S.learnMeta = learn; } if (L.cal && cal.value) L.cal.value = cal.value; if (inj && inj[lg]) { PB.setInjuries(L, inj[lg]); L.injChecked = inj[lg].checked; } return (S.L[lg] = L); });
     return S['p' + lg];
   }
   async function loadHist(lg) {
@@ -515,8 +515,10 @@
     const s = o.pr.stats.find(x => x.f === f); if (!s) return;
     const stl = L.stat.player.get(f), opp = L.teams[o.pr.opp], cfg = (L.cal && L.cal.cfg) || PB.MODEL[L.lg], c = L.cal && L.cal.stats[f];
     const line = S.line[pi + f] ?? (Math.floor(s.proj) + 0.5);
-    const lab = { mates: 'Teammates out', cal: 'Bias correction' };
-    const expl = { mates: 'Measured from his games without them this season, pulled toward no change because those samples are small.', cal: 'In testing this stat ran slightly ' + (c && c.b < 1 ? 'high' : 'low') + ', so it is scaled by ' + (c ? c.b : 1) + '.' };
+    const lab = { mates: 'Teammates out', cal: 'Bias correction', blend: 'Model blend', matchup: 'Matchup' };
+    const expl = { mates: 'Measured from his games without them this season, pulled toward no change because those samples are small.', cal: 'In testing this stat ran slightly ' + (c && c.b < 1 ? 'high' : 'low') + ', so it is scaled by ' + (c ? c.b : 1) + '.',
+      blend: s.ens ? 'This stat uses a blend of estimates that beat the single model in testing: ' + PB.ESTIMATORS.map((k, i) => [k, s.ens.w[i]]).filter(x => x[1] >= 0.05).map(([k, w]) => EST_NAME[k].toLowerCase() + ' ' + fmt1(s.ens.E[k]) + ' (' + Math.round(w * 100) + '%)').join(', ') + '.' : '',
+      matchup: 'The defense he faces and his form (see Matchup).' };
     const grp = L.pos.get(L.players[pi].grp) || { label: 'his position' };
     const rows = L.playerRows[pi], vsOpp = PB.career(L, H, pi).filter(r => r.o === o.pr.opp);
     const hit = arr => arr.length ? arr.filter(r => (r[f] || 0) > line).length + ' of ' + arr.length : '–';
@@ -527,6 +529,7 @@
       '<form class="line" id="lineform" data-pi="' + pi + '" data-f="' + f + '"><label for="lineval">Line</label><input id="lineval" type="number" step="0.5" inputmode="decimal" value="' + line + '"><output>' + lineOut(s, line, o.play) + '</output></form>' +
       '<p class="small" id="hitline">Went over ' + line + ': ' + hit(rows) + ' games this season, ' + hit(rows.slice(-10)) + ' of his last 10, ' + hit(vsOpp) + ' career games vs ' + esc(opp.a) + '.</p>' +
       '<p class="small">Reliability <b>' + s.rel.grade + '</b>: ' + esc(s.rel.note) + '. Eight in ten outcomes should land between ' + fmt1(s.lo) + ' and ' + fmt1(s.hi) + '.</p>' +
+      (s.learned ? '<p class="small">Learned from live results: ' + [s.learned.calib ? 'this stat’s percentages are recalibrated' : '', s.learned.shifts.length ? 'adjusted for ' + s.learned.shifts.map(k => ({ inj: 'his injury listing', mo: 'teammates out', road: 'playing on the road', short: 'short rest' })[k]).join(', ') : ''].filter(Boolean).join('; ') + ' (see Accuracy).</p>' : '') +
       muWhy(L, pi, o.pr.game, f) +
       '<p class="small">Context, not in the number: ' + esc(opp.nick) + ' allow ' + s.opp.oppAvg.toFixed(1) + ' ' + stl.label.toLowerCase() + ' a game to ' + grp.label + ' (league ' + s.opp.lgAvg.toFixed(1) + '); he has ' + s.h2.n + ' career games against them at ' + Math.round(s.h2.ratio * 100) + '% of his usual. Testing found that opponent, home/road, rest and head-to-head adjustments applied to every game made predictions less accurate, so they are left out; only matchups strong enough to matter are flagged, on the <a href="#' + L.lg + '-matchups">Matchups</a> page.</p>';
   }
@@ -910,6 +913,44 @@
   }
 
   /* ---------- ACCURACY ---------- */
+  /* ---------- Accuracy page: the model blend and the learning system ---------- */
+  const EST_NAME = { base: 'Recent form', flat: 'Season average', l10: 'Last 10', rate: 'Rate × minutes', prior: 'Last season', mu: 'Matchup' };
+  const sbar = w => '<span class="sbar">' + w.map((v, i) => v >= 0.005 ? '<i class="e' + i + '" style="width:' + (v * 100).toFixed(1) + '%" title="' + esc(EST_NAME[PB.ESTIMATORS[i]] + ' ' + Math.round(v * 100) + '%') + '"></i>' : '').join('') + '</span>';
+  function ensSection(L) {
+    const E = L.cal && L.cal.ens; if (!E || !E.stats) return '';
+    const est = E.estimators || PB.ESTIMATORS;
+    const rows = Object.entries(E.stats).filter(([f]) => L.stat.player.get(f)).sort((a, b) => (b[1].adopt - a[1].adopt) || (mean2(b[1].gains) - mean2(a[1].gains))).map(([f, e]) => {
+      const w = e.adopt && E.w[f] ? E.w[f] : e.w, top = w.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).filter(x => x[0] >= 0.05).map(([v, i]) => EST_NAME[est[i]] + ' ' + Math.round(v * 100) + '%').join(', ');
+      const det = '<span>' + top + '</span><span>Log loss ' + (mean2(e.gains) >= 0 ? 'better' : 'worse') + ' by ' + Math.abs(mean2(e.gains) * 1000).toFixed(1) + ' thousandths on average; won ' + e.gains.filter(x => x > 0).length + ' of 3 splits</span><span>Checks passed ' + e.passes0 + ' → ' + e.passes1 + '; skill ' + sign(e.skill0 * 100, 2) + ' → ' + sign(e.skill1 * 100, 2) + '</span>' + sbar(w);
+      return row(esc(L.stat.player.get(f).label), e.adopt ? 'Blend' : '<small>original</small>', det);
+    });
+    const legend = '<div class="legend">' + est.map((k, i) => '<span><i class="sw e' + i + '"></i>' + EST_NAME[k] + (k === 'rate' ? (L.lg === 'nba' ? ' (per minute)' : ' (per snap)') : '') + '</span>').join('') + '</div>';
+    return '<section><h2>The models</h2><p class="lede">Six different estimates of every player’s average: recent form, the plain season average, his last 10, his production rate times his recent ' + (L.lg === 'nba' ? 'minutes' : 'snaps') + ', last season, and the matchup. For each stat the test learns how much to trust each one.</p>' +
+      '<p class="small">A blend replaces the original model for a stat only if, on at least 2 of 3 splits of the season, it predicted unseen games better, passed at least as many accuracy checks and didn’t lose skill. ' + E.adopt.length + ' of ' + Object.keys(E.stats).length + ' stats earned it. Weights are refit every day.</p>' + legend + toc(rows, 'm') + '</section>';
+  }
+  const mean2 = a => a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  function learnSection(L) {
+    const R = L.learn, M = S.learnMeta; if (!R || !M) return '';
+    const st = x => x.status === 'active' ? '<b>On</b>' : x.status === 'checked' ? 'Checked, no change needed' : 'Collecting';
+    const prog = (n, need) => '<span class="gbar"><i style="--w:' + (Math.min(1, n / need) * 100).toFixed(1) + '%"></i></span>';
+    const lab = f => esc((L.stat.player.get(f) || { label: f }).label);
+    const calibRows = Object.entries(R.calib || {}).filter(([f]) => L.stat.player.get(f)).sort((a, b) => b[1].n - a[1].n).slice(0, 14).map(([f, x]) => row(lab(f), x.n.toLocaleString() + '<small>/ ' + x.need + '</small>',
+      '<span>' + st(x) + (x.status === 'active' ? ': percentages reshaped by what live results showed (' + (x.c > 1 ? 'more decisive' : 'more cautious') + ')' : '') + '</span>' + (x.gain != null ? '<span>On the most recent days, the correction ' + (x.gain > 0 ? 'improves' : 'doesn’t improve') + ' log loss (' + sign(x.gain * 1000, 1) + ' thousandths)</span>' : '') + prog(x.n, x.need)));
+    const CTX = { inj: 'Player on the injury report', mo: 'Teammates out', road: 'Road games', short: L.lg === 'nba' ? 'Back-to-backs' : 'Short weeks' };
+    const ctxRows = Object.entries(R.ctx || {}).map(([k, x]) => row(CTX[k] || k, x.n.toLocaleString() + '<small>/ ' + x.need + '</small>',
+      '<span>' + st(x) + (x.n ? ': his calls hit ' + P(x.hit) + ' where the model said ' + P(x.said) + ' (z ' + x.z.toFixed(1) + ')' : '') + '</span>' + prog(x.n, x.need)));
+    const GR = { H: 'High', G: 'Good', F: 'Fair', R: 'Rough' };
+    const lockRows = Object.entries(R.locks || {}).map(([g, x]) => row('Locks, ' + GR[g] + ' stats', x.n.toLocaleString() + '<small>/ ' + x.need + '</small>',
+      '<span>' + (x.status === 'active' ? '<b>On</b>: the blend with Polymarket’s price is learned from results' : 'Collecting: using the fixed blend (' + ({ H: 'half', G: 'a third', F: 'a fifth', R: 'none' })[g] + ' of the model’s view)') + '</span>' + (x.z != null ? '<span>Model’s extra signal over the market so far: z ' + x.z.toFixed(1) + '</span>' : '') + prog(x.n, x.need)));
+    const muRows = Object.entries(R.mu || {}).map(([f, x]) => row('Matchup flags, ' + lab(f).toLowerCase(), x.n + '<small>/ ' + x.need + '</small>', '<span>' + st(x) + (x.n ? ': flags were ' + Math.round(x.raw * 100) + '% as strong as expected' + (x.status === 'active' ? ', so their size is scaled to ' + Math.round(x.lam * 100) + '%' : '') : '') + '</span>' + prog(x.n, x.need)));
+    const sw = (list, good) => list && list.length ? toc(list.map(x => row(lab(x.f), P(x.hit) + '<small>vs ' + P(x.said) + '</small>', '<span>' + x.n.toLocaleString() + ' live calls; ' + (Math.abs(x.z) < 2 ? 'on target' : x.z > 0 ? 'happening more than predicted' : 'happening less than predicted') + ' (z ' + x.z.toFixed(1) + '), calibration ±' + (x.ece * 100).toFixed(1) + '</span>')), 'm') : '<p class="small">Needs 200+ graded live calls in a stat.</p>';
+    return '<section class="inv"><h2>Learning<br>from results</h2><p class="lede">Every prediction locked before tip-off is graded after the game and fed back. ' + (R.events ? R.events.toLocaleString() + ' live calls graded so far, over ' + R.days + ' days.' : 'Nothing graded yet: live predictions began this week, and each correction below switches on by itself once it has enough results.') + '</p>' +
+      '<p class="small">Each correction learns from the model’s raw percentages, never from its own corrections, and switches on only when it has the sample size shown and proves itself on the most recent days. Until then the site runs exactly as tested above. Checked every refresh; last ' + esc(new Date(M.built).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '.</p>' +
+      '<h3>Where it’s strongest</h3>' + sw(R.strong) + '<h3>Where it misses</h3>' + sw(R.weak) +
+      '<h3>Recalibration by stat</h3>' + (calibRows.length ? toc(calibRows, 'm') : '<p class="small">Each stat appears here after its first graded live game. A stat’s correction needs ' + ((M.rules || {}).calib || {}).minN + ' graded calls and has to beat the uncorrected numbers on the most recent 30% of days.</p>') + '<h3>Situations</h3>' + toc(ctxRows, 'm') +
+      (L.lg === 'nba' || (R.props || 0) ? '<h3>Locks against Polymarket</h3><p class="small">Every priced prop is saved at tip-off and graded, ' + (R.props || 0).toLocaleString() + ' so far.</p>' + toc(lockRows, 'm') : '') +
+      (muRows.length ? '<h3>Matchup flags</h3>' + toc(muRows, 'm') : '') + '</section>';
+  }
   function renderAccuracy(L) {
     const c = L.cal;
     if (!c) { view.innerHTML = '<section><h1 class="mast">Accuracy</h1><p class="lede">The accuracy test hasn’t run on this data yet.</p></section>'; return; }
@@ -923,7 +964,8 @@
       '<div class="legend"><span><b>High</b> passed every check: within 3, no band off by more than 7, better than the player’s own hit rate</span><span><b>Good</b> within 5</span><span><b>Fair</b> within 8</span><span><b>Rough</b> beyond 8</span></div></section>' +
       '<section class="inv"><h2>Player stats</h2>' + toc(stats.map(x => row(esc(x.st.label), '±' + (x.rel.miss * 100).toFixed(1) + '<small>' + x.rel.grade + '</small>', '<span>' + x.s.test.n.toLocaleString() + ' tested lines</span><span>' + x.s.passes + ' of 3 checks passed</span><span>' + (x.s.test.skill > 0 ? 'beats his own hit rate' : 'no better than his own hit rate') + '</span>')), 'm') + '</section>' +
       '<section><h2>Games</h2>' + toc(games, 'm') + '</section>' +
-      '<section class="inv"><h2>How a prediction<br>is built</h2><p class="lede">A season average weighted toward recent games, blended with last season, adjusted for teammates who may sit. The spread of outcomes comes from the player’s own game log, recalibrated with what the test learned.</p>' +
+      ensSection(L) + learnSection(L) +
+      '<section class="inv"><h2>How a prediction<br>is built</h2><p class="lede">Several estimates of his average, blended where the blend proved better (above), adjusted for teammates who may sit. The spread of outcomes comes from the player’s own game log, recalibrated with what the test learned, then corrected by what live results have taught it, once they have.</p>' +
       '<p>Chance of playing comes from injury-report history: Out 0.1%, Doubtful 0.9%, Questionable 67%, Probable 95%, from about 30,000 NFL listings (2016–2025) checked against snap counts. The NBA has no report history in this data, so it uses the same rates. Opponent, home/road, rest and head-to-head adjustments were tested and made predictions less accurate, so they are left out of the numbers. Last run ' + fmtDate(c.built.slice(0, 10)) + '.</p></section>';
   }
 

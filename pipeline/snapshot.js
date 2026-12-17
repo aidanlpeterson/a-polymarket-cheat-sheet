@@ -18,6 +18,9 @@ const ledger = { nba: {}, nfl: {} };
 fs.readdirSync(LDIR).filter(f => /^(nba|nfl)-\d{4}-\d\d-\d\d\.json$/.test(f)).forEach(f => Object.assign(ledger[f.slice(0, 3)], JSON.parse(fs.readFileSync(path.join(LDIR, f)))));
 const before = JSON.stringify(ledger);
 const cal = read('calibration.json'), inj = read('injuries.json');
+const LEARN = fs.existsSync(path.join(SITE, 'data', 'learning.json')) ? read('learning.json') : {};
+const MMOD = fs.existsSync(path.join(SITE, 'data', 'matchup_model.json')) ? read('matchup_model.json') : null;
+const setup = (L, lg) => { L.cal = cal[lg]; if (cal.value) L.cal.value = cal.value; L.learn = LEARN[lg] || null; if (MMOD) { L.mm = MMOD[lg]; L.mmMeta = MMOD; } PB.setInjuries(L, inj[lg]); return L; };
 const now = Date.now();
 
 function truncate(D, day) {
@@ -40,9 +43,12 @@ function entry(L, H, g, src, opt = {}) {
       const o = PB.playerOutlook(L, H, pi, g, PB.ledgerStats(L, pi), opt.gate || {});
       if (!o.pr) return;
       const st = opt.gate && opt.gate.inj === false ? null : PB.status(L, pi);
-      const s = {};
-      o.pr.stats.forEach(x => { s[x.f] = [r1(x.proj)].concat(...x.calls.map(c => [c.t, r3(c.p)])); });
-      e.players.push({ p: String(L.pids[pi]), n: L.players[pi].n, tm: L.teams[ti].a, pl: opt.gate && opt.gate.inj === false ? null : r3(o.play), st: st && st.st !== 'cleared' ? st.st : null, rel: Object.fromEntries(o.pr.stats.map(x => [x.f, x.rel.grade[0]])), s });
+      const s = {}, raw = {};
+      o.pr.stats.forEach(x => { s[x.f] = [r1(x.proj)].concat(...x.calls.map(c => [c.t, r3(c.p)])); if (x.learned) raw[x.f] = x.calls.map(c => r3(x.pGEraw(c.t))); });
+      const c0 = (o.pr.stats[0] || {}).cx || {};
+      const cx = { i: c0.inj || 0, r: c0.road || 0, b: c0.short || 0, m: o.pr.stats.filter(x => x.cx && x.cx.mo).map(x => x.f) };
+      e.players.push(Object.assign({ p: String(L.pids[pi]), n: L.players[pi].n, tm: L.teams[ti].a, pl: opt.gate && opt.gate.inj === false ? null : r3(o.play), st: st && st.st !== 'cleared' ? st.st : null, rel: Object.fromEntries(o.pr.stats.map(x => [x.f, x.rel.grade[0]])), s, cx },
+        Object.keys(raw).length ? { r: raw } : {}));
     });
   });
   return e;
@@ -50,7 +56,7 @@ function entry(L, H, g, src, opt = {}) {
 
 ['nba', 'nfl'].forEach(lg => {
   const D = read(lg + '.json'), H = PB.buildHist(lg, read(lg + '_hist.json'));
-  const L = PB.prepare(D); L.cal = cal[lg]; PB.setInjuries(L, inj[lg]);
+  const L = setup(PB.prepare(D), lg);
   const book = ledger[lg] = ledger[lg] || {};
   let live = 0, frozen = 0, rep = 0;
   // live predictions for games that haven't started
@@ -70,7 +76,7 @@ function entry(L, H, g, src, opt = {}) {
     const todays = D.games.map((g, i) => [g, i]).filter(([g]) => g.d === day);
     const missing = todays.filter(([g]) => { const k = day + ':' + D.teams[g.a].a + '@' + D.teams[g.h].a; return !book[k]; });
     if (!missing.length) return;
-    const L2 = PB.prepare(truncate(D, day)); L2.cal = cal[lg];
+    const L2 = PB.prepare(truncate(D, day)); L2.cal = cal[lg]; if (MMOD) { L2.mm = MMOD[lg]; L2.mmMeta = MMOD; }
     missing.forEach(([g, gix]) => {
       const rows = D.pl.r.filter(r => r[gi] === gix);
       const played = new Set(rows.map(r => r[pIdx]));
@@ -110,6 +116,7 @@ function findMarket(L, lg, g) {
   const k = Object.keys(markets[lg]).find(k => k.endsWith(':' + a + '@' + h) && Math.abs(Date.parse(k.slice(0, 10)) - d0) <= 864e5);
   return k ? markets[lg][k] : null;
 }
+let PROPS = null;
 function candidates(L, H, lg, g) {
   const mk = findMarket(L, lg, g); if (!mk) return [];
   const O = PB.gameOdds(L, H, g), V = VAL[lg] || {}, out = [];
@@ -157,8 +164,14 @@ function candidates(L, H, lg, g) {
     if (!outs.has(pi)) outs.set(pi, PB.playerOutlook(L, H, pi, g, ['pts', 'reb', 'ast', 'tpm', 'stl', 'blk']));
     const o = outs.get(pi); if (!o.pr) return;
     const s = o.pr.stats.find(x => x.f === pr.stat); if (!s) return;
-    const w = W[s.rel.grade] ?? 0; if (!w) return;
-    const pm = (pr.bid + pr.ask) / 2, pModel = o.play * s.pOver(pr.line), p = pm + w * (pModel - pm);
+    const pm = (pr.bid + pr.ask) / 2, pModel = o.play * s.pOver(pr.line);
+    // every priced prop is saved (frozen at tip-off) so learn.js can grade the market against the model
+    if (PROPS) PROPS.set(key + '|' + L.pids[pi] + '|' + pr.stat + '|' + pr.line, { g: key, t: g.t || null, p: String(L.pids[pi]), f: pr.stat, l: pr.line, pm: r3(pm), mp: r3(pModel), rel: s.rel.grade[0], play: r3(o.play) });
+    // how far the model moves the market: learned from graded props once there are enough, else the fixed blend
+    const lk = L.learn && L.learn.locks && L.learn.locks[s.rel.grade[0]];
+    let p;
+    if (lk && lk.status === 'active') p = sigm(lk.a + lk.b * lgt(pm) + lk.c * (lgt(pModel) - lgt(pm)));
+    else { const w = W[s.rel.grade] ?? 0; if (!w) return; p = pm + w * (pModel - pm); }
     const lab = L.stat.player.get(pr.stat).label.toLowerCase(), nm = L.players[pi].n;
     const whyFor = (dir, mp) => 'Predicted ' + s.proj.toFixed(1) + ' (season ' + s.seasonAvg.toFixed(1) + ', last 5 ' + s.last5.toFixed(1) + '); model ' + Math.round(mp * 100) + '% ' + dir + (o.play < 0.99 ? ', counting a ' + Math.round(o.play * 100) + '% chance he plays' : '') + (o.gate.minNote ? '. ' + o.gate.minNote : '') + (o.gate.matesNote ? '. ' + o.gate.matesNote.split(';')[0] : '');
     [['Over', p, pr.ask, pm, pModel], ['Under', 1 - p, 1 - pr.bid, 1 - pm, 1 - pModel]].forEach(([w2, q, price, pmm, mp]) => side({ type: 'prop', player: String(L.pids[pi]), name: nm, stat: pr.stat, pick: w2, line: pr.line, p: +q.toFixed(4), price, pm: +pmm.toFixed(4), modelP: +mp.toFixed(4), rel: s.rel.grade,
@@ -169,13 +182,22 @@ function candidates(L, H, lg, g) {
 ['nba', 'nfl'].forEach(lg => {
   if (!markets) return;
   const D = read(lg + '.json'), H = PB.buildHist(lg, read(lg + '_hist.json'));
-  const L = PB.prepare(D); L.cal = cal[lg]; PB.setInjuries(L, inj[lg]);
+  const L = setup(PB.prepare(D), lg);
   const upcoming = L.next.filter(g => !g.t || Date.parse(g.t) > now);
   const day = (L.next.find(g => !g.t || Date.parse(g.t) > now - 4 * 3600e3) || {}).d; if (!day) return;
   const f = path.join(LDIR, 'locks-' + lg + '-' + day + '.json');
   const prev = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f)) : { picks: [] };
   const frozen = prev.picks.filter(p => p.gameT && Date.parse(p.gameT) <= now);
+  const PF = path.join(SITE, '..', 'pipeline', 'cache', 'props', lg + '-' + day + '.json');
+  fs.mkdirSync(path.dirname(PF), { recursive: true });
+  const saved = fs.existsSync(PF) ? JSON.parse(fs.readFileSync(PF)) : {};
+  PROPS = new Map();
   const all = upcoming.filter(g => g.d === day).flatMap(g => candidates(L, H, lg, g));
+  // keep what was saved for games already under way (frozen at tip-off); replace the rest with the latest prices
+  const keep = Object.fromEntries(Object.entries(saved).filter(([, x]) => x.t && Date.parse(x.t) <= now));
+  PROPS.forEach((x, k) => { if (!keep[k]) keep[k] = x; });
+  if (PROPS.size || Object.keys(saved).length) fs.writeFileSync(PF, JSON.stringify(keep));
+  PROPS = null;
   if (process.env.DUMP) fs.writeFileSync(process.env.DUMP + '-' + lg + '.json', JSON.stringify(all));
   // locks: good odds only (55%+ by the blended chance), ranked by the edge at a limit-order price, at least 2 points
   const MIN_P = 0.55, MIN_EDGE = 0.01;

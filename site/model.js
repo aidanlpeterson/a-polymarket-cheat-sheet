@@ -180,7 +180,8 @@
     if (cfg.sit) { fac.push(['venue', shrink(s.ven.ratio, s.ven.n, cfg.kSit, s.priSit.ven || 1)]); if (s.rcOn) fac.push(['rest', shrink(s.rs.ratio, s.rs.n, cfg.kSit, s.priSit.rest || 1)]); }
     if (cfg.h2h) fac.push(['h2h', shrink(s.h2.ratio, s.h2.n, cfg.kH2H)]);
     if (mates !== 1) fac.push(['mates', mates]);
-    if (mf !== 1) fac.push(['matchup', mf]);
+    const mk = typeof mf === 'object' ? mf : { k: 'matchup', f: mf };
+    if (mk.f !== 1) fac.push([mk.k, mk.f]);
     if (sc.b && sc.b !== 1) fac.push(['cal', sc.b]);
     let mu = base; const steps = [];
     fac.forEach(([k, f]) => { const nx = mu * f; steps.push({ k, f, d: nx - mu }); mu = nx; });
@@ -225,10 +226,16 @@
     const cal = L.cal || {}, cfg = cal.cfg || PB.MODEL[L.lg];
     pr.stats.forEach(s => {
       const c = cal.stats && cal.stats[s.f];
-      const mu = PB.matchupAdopted(L, s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
-      s.mu = mu;
-      const P = PB.predict(s, cfg, c || {}, (g.adj && g.adj[s.f] ? g.adj[s.f].f : 1) * (g.minF || 1), mu ? 1 + mu.boost : 1);
+      // the blend of models where it earned its place in testing; otherwise the matchup factor where that did
+      let mf = 1;
+      if (PB.ensAdopted(L, s.f)) { const E = PB.estimators(L, pi, game, s, cfg); if (E && E.base > 0) { mf = { k: 'blend', f: PB.ensMu(L.cal.ens.w[s.f], E) / E.base }; s.ens = { E, w: L.cal.ens.w[s.f] }; } }
+      else { const mu = PB.matchupAdopted(L, s.f) ? PB.matchupFor(L, pi, game, s.f) : null; s.mu = mu; if (mu) mf = 1 + mu.boost; }
+      const P = PB.predict(s, cfg, c || {}, (g.adj && g.adj[s.f] ? g.adj[s.f].f : 1) * (g.minF || 1), mf);
       Object.assign(s, { proj: P.mu, base: P.base, steps: P.steps, sd: P.sd, pGE: P.pGE, pOver: P.pOver, lo: P.lo, hi: P.hi });
+      const cx = { inj: g.st && g.st.st !== 'cleared' ? 1 : 0, mo: g.adj && g.adj[s.f] ? 1 : 0, road: game.h !== L.players[pi].t ? 1 : 0, short: PB.shortRest(L, pr.rest) ? 1 : 0 };
+      const lr = PB.learnFor(L, s.f, cx);
+      if (lr) { s.pGEraw = P.pGE; s.pOverRaw = P.pOver; s.pGE = t => lr.fn(P.pGE(t)); s.pOver = x => lr.fn(P.pOver(x)); s.learned = lr; }
+      s.cx = cx;
       s.rel = PB.reliability(c, g.soft);
       s.calls = PB.calls(s.f, s.proj, s.sd, s.pGE);
     });
@@ -312,6 +319,58 @@
     }).sort((a, b) => PB.playChance(L, b) - PB.playChance(L, a) || (L.lg === 'nba' ? PB.avgStat(L, b, 'min') - PB.avgStat(L, a, 'min') : PB.avgStat(L, b, 'ppr') - PB.avgStat(L, a, 'ppr')));
   }
 
+  /* ---------- learning from results (learning.json, written by pipeline/learn.js) ----------
+     Only corrections that have switched on (enough graded live calls, and proven on recent days) are applied. */
+  const lgtL = p => { const c = Math.min(Math.max(p, 1e-4), 1 - 1e-4); return Math.log(c / (1 - c)); };
+  PB.learnFor = function (L, f, cx) {
+    const R = L.learn; if (!R) return null;
+    const c = R.calib && R.calib[f], on = c && c.status === 'active';
+    const shifts = Object.entries(R.ctx || {}).filter(([k, v]) => v.status === 'active' && cx && cx[k]).map(([k, v]) => [k, v.d]);
+    if (!on && !shifts.length) return null;
+    const a = on ? c.a : 0, b = on ? c.c : 1, d = shifts.reduce((t, [, v]) => t + v, 0);
+    return { a, b, d, shifts: shifts.map(x => x[0]), calib: on, fn: p => 1 / (1 + Math.exp(-(a + b * lgtL(p) + d))) };
+  };
+  PB.shortRest = (L, rest) => rest != null && (L.lg === 'nba' ? rest <= 1 : rest <= 5);   // back-to-back; NFL short week
+
+  /* ---------- the ensemble: several independent estimates of a player's average, blended ----------
+     Each "mind" looks at the same player differently:
+       base   recency-weighted season, blended with last season (the original model)
+       flat   plain season average (no recency)
+       l10    last 10 games (hot/cold)
+       rate   his production per minute (NBA) or per snap (NFL), recency-weighted, times his recent minutes/snaps:
+              catches role changes before the raw average does
+       prior  last season's average (stable talent level)
+       mu     base adjusted for the matchup (defense vs his position, his form)
+     backtest.js learns, per stat, the blend weights (non-negative, summing to 1) on the first half of the season and
+     keeps the blend only for stats where it lowers test log loss on the second half (calibration.json -> ens). */
+  PB.ESTIMATORS = ['base', 'flat', 'l10', 'rate', 'prior', 'mu'];
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  PB.estimatorsFrom = function (s, cfg, ex) {
+    const xs = s.xs, n = xs.length; if (!n) return null;
+    const base = PB.predict(s, cfg, { muOnly: 1 }).base;
+    const flat = avg(xs), l10 = n >= 5 ? avg(xs.slice(-10)) : flat;
+    let rate = flat;
+    const m = ex && ex.mins;
+    if (m && m.length === n) {
+      let sw = 0, sx = 0, sm = 0;
+      xs.forEach((x, i) => { const w = Math.pow(0.5, (n - 1 - i) / 10); sx += w * x; sm += w * (m[i] || 0); sw += w; });
+      const recent = avg(m.slice(-5));
+      if (sm > 0 && recent > 0) rate = sx / sm * recent;
+    }
+    const prior = s.prior != null ? s.prior : base;
+    const mu = base * (1 + ((ex && ex.mb) || 0));
+    return { base, flat, l10, rate, prior, mu };
+  };
+  PB.SNAPF = { nba: 'min', nfl: 'osn' };
+  PB.estimators = function (L, pi, game, s, cfg) {
+    const rows = L.playerRows[pi], mf = PB.SNAPF[L.lg];
+    const mins = rows.map(r => r[mf] || 0);
+    const m = PB.matchupStats(L).includes(s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
+    return PB.estimatorsFrom(s, cfg, { mins, mb: m ? m.boost : 0 });
+  };
+  PB.ensAdopted = (L, f) => !!(L.cal && L.cal.ens && L.cal.ens.adopt && L.cal.ens.adopt.includes(f) && L.cal.ens.w && L.cal.ens.w[f]);
+  PB.ensMu = (w, E) => PB.ESTIMATORS.reduce((a, k, i) => a + (w[i] || 0) * (E[k] != null ? E[k] : E.base), 0);
+
   /* ---------- matchups ----------
      What the opponent gives up to a player's position group, against what he is good at and how he's playing now.
      O: the players of his group who faced this opponent produced O times their own usual output (each measured
@@ -381,10 +440,12 @@
     const adj = (o.n * o.O + m.k) / (o.n + m.k) - 1;
     const form = v.L5 != null ? Math.min(3, v.L5 / v.B) : 1;
     const oppPart = (v.top ? m.bTop : m.bRest) * adj, formPart = m.bForm * (form - 1);
-    const boost = Math.max(-0.5, Math.min(0.6, oppPart + formPart));
+    const boost0 = Math.max(-0.5, Math.min(0.6, oppPart + formPart));
+    const lm = L.learn && L.learn.mu && L.learn.mu[f], lam = lm && lm.status === 'active' ? lm.lam : 1;   // learned from graded flags
+    const boost = boost0 * lam;
     const T = (L.mmMeta && L.mmMeta.thresh) || 0.12, OM = (L.mmMeta && L.mmMeta.oppMin) || 0.04;
     const flag = boost >= T && oppPart >= OM && m.fav ? 'fav' : boost <= -T && oppPart <= -OM && m.unfav ? 'unfav' : null;
-    return { f, opp: oT, grp: v.grp, B: v.B, L5: v.L5, n: v.n, form, top: v.top, pct: v.pct, O: o.O, oN: o.n, rank: o.rank, of: o.of, adj, oppPart, formPart, boost, proj: v.B * (1 + boost), flag };
+    return { f, opp: oT, grp: v.grp, B: v.B, L5: v.L5, n: v.n, form, top: v.top, pct: v.pct, O: o.O, oN: o.n, rank: o.rank, of: o.of, adj, oppPart: oppPart * lam, formPart: formPart * lam, boost, boost0, lam, proj: v.B * (1 + boost), flag };
   };
   // adopted into the main projections only for stats where it improved this season's walk-forward test
   PB.matchupAdopted = (L, f) => !!(L.cal && L.cal.matchup && L.cal.matchup.adopt && L.cal.matchup.adopt.includes(f) && L.mm && L.mm[f] && L.mm[f].use);

@@ -12,10 +12,17 @@ python3 -I "$ROOT/pipeline/injuries.py" "$RAW" "$ROOT/site/data"
 # the accuracy test takes a few minutes; rerun it when it is more than 20 hours old
 CAL="$ROOT/site/data/calibration.json"
 if [ ! -f "$CAL" ] || [ $(( $(date +%s) - $(stat -c %Y "$CAL") )) -gt 72000 ]; then
-  node "$ROOT/pipeline/backtest.js" "$ROOT/site" "$RAW"
+  # one process per league, in parallel (4 cores), then merged
+  node "$ROOT/pipeline/backtest.js" "$ROOT/site" "$RAW" nba > /tmp/backtest-nba.log 2>&1 &
+  node "$ROOT/pipeline/backtest.js" "$ROOT/site" "$RAW" nfl > /tmp/backtest-nfl.log 2>&1 &
+  wait
+  tail -n 40 /tmp/backtest-nba.log /tmp/backtest-nfl.log
+  node "$ROOT/pipeline/backtest.js" "$ROOT/site" "$RAW" --merge
   python3 -I "$ROOT/pipeline/lines_nba.py" "$RAW" "$ROOT/pipeline/cache/nba_lines.csv"
   node "$ROOT/pipeline/value_test.js" "$ROOT/site" "$RAW" "$ROOT/pipeline/cache"
 fi
+# learn from every graded live prediction, prop and matchup flag (before today's predictions are made)
+node "$ROOT/pipeline/learn.js" "$ROOT/site" "$ROOT/pipeline/cache"
 python3 -I "$ROOT/pipeline/polymarket.py" "$ROOT/site" "$ROOT/pipeline/cache"
 node "$ROOT/pipeline/snapshot.js" "$ROOT/site" 10
 node "$ROOT/pipeline/matchups.js" "$ROOT/site"

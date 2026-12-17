@@ -79,3 +79,23 @@ weeks away). Grid colors: solid green/red at ±8% from the defense, light at ±4
 held-out seasons (P+R+A: players beat their average 62% / 54% / 48% / 41% / 28% from solid green to solid red) and the page
 shows that evidence. Sides that failed the test (unfavorable steals, blocks, all NFL stats) stay uncolored. `build.py` writes
 the five-week schedule as `ahead` in nba.json / nfl.json.
+
+## The model blend ("several minds")
+
+For every player and stat the model computes six estimates of his average: recent form (the original model), the plain season
+average, his last 10, his production rate per minute (NBA) or per snap (NFL) times his recent minutes/snaps, last season, and
+the matchup estimate. `backtest.js` learns non-negative weights summing to 1 per stat and grades the blend against the original at
+the same three season cut points used for reliability. A stat switches to the blend only if it lowers test log loss by 0.001+ on
+average, wins at least 2 of 3 cuts, passes at least as many accuracy checks, and doesn't lose skill. Weights refit daily
+(`calibration.json` → `ens`). The two leagues' daily tests run as parallel processes (`backtest.js SITE RAW nba|nfl`, then `--merge`).
+
+## Learning from results
+
+`pipeline/learn.js` (each refresh, before new predictions) grades everything the site locked before tip-off and fits:
+per-stat recalibration of live percentages (on at 600+ graded calls and only if it beats the uncorrected numbers on the most
+recent 30% of days), situation shifts (injury-listed player, teammates out, road, short rest; on at 400+ calls and |z| ≥ 2.5),
+the Locks blend with Polymarket per reliability grade (from every priced prop saved at tip-off in `pipeline/cache/props/`;
+replaces the fixed blend at 400+ graded props), and the strength of matchup flags (scale on the boost, at 150+ flags).
+Learners fit on raw probabilities (the ledger stores raw values whenever a correction was applied), so corrections never feed on
+themselves. Output `site/data/learning.json`; the Accuracy page shows each learner's progress, and where the model is strongest and
+weakest once there are 200+ live calls in a stat.
