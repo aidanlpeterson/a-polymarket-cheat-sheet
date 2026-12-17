@@ -51,6 +51,13 @@ var PB = (function () {
     A('fg2a', '2-point attempts', 'fg2a', { g: 'Shooting', syn: ['two point attempts', '2-point attempts', '2pa'] }),
     R('fg2p', '2-point %', 'fg2m', 'fg2a', { g: 'Shooting', syn: ['two point percentage', '2-point %', '2p%', '2 point percentage'], q: ['fg2a', 4] }),
     R('ts', 'True shooting %', 'pts', g => 2 * (g('fga') + 0.44 * g('fta')), { g: 'Shooting', syn: ['true shooting', 'ts%', 'true shooting percentage'], q: ['fga', 6] }),
+    // rate stats from the box score (Basketball-Reference definitions), using his team's totals in the games he played
+    R('usg', 'Usage rate', g => (g('fga') + 0.44 * g('fta') + g('tov')) * g('tmin') / 5, g => g('min') * (g('tfga') + 0.44 * g('tfta') + g('ttov')), { g: 'Advanced', syn: ['usage rate', 'usage', 'usg', 'usg%', 'usage percentage'], q: ['min', 12] }),
+    R('astp', 'Assist %', 'ast', g => g('tmin') ? g('min') / (g('tmin') / 5) * g('tfgm') - g('fgm') : 0, { g: 'Advanced', syn: ['assist percentage', 'assist rate', 'ast%', 'assist %'], q: ['min', 12] }),
+    R('trbp', 'Rebound %', g => g('reb') * g('tmin') / 5, g => g('min') * (g('treb') + g('oreb_o')), { g: 'Advanced', syn: ['rebound percentage', 'rebound rate', 'trb%', 'reb%', 'rebound %'], q: ['min', 12] }),
+    R('orbp', 'Offensive rebound %', g => g('oreb') * g('tmin') / 5, g => g('min') * (g('toreb') + g('odreb')), { g: 'Advanced', syn: ['offensive rebound percentage', 'offensive rebound rate', 'orb%', 'oreb%'], q: ['min', 12] }),
+    R('drbp', 'Defensive rebound %', g => g('dreb') * g('tmin') / 5, g => g('min') * (g('tdreb') + g('ooreb')), { g: 'Advanced', syn: ['defensive rebound percentage', 'defensive rebound rate', 'drb%', 'dreb%'], q: ['min', 12] }),
+    R('tovp', 'Turnover %', 'tov', g => g('fga') + 0.44 * g('fta') + g('tov'), { g: 'Advanced', syn: ['turnover percentage', 'turnover rate', 'tov%', 'turnover %'], q: ['min', 12] }),
     R('efg', 'Effective FG %', g => g('fgm') + 0.5 * g('tpm'), 'fga', { g: 'Shooting', syn: ['effective field goal', 'efg', 'efg%', 'effective fg'], q: ['fga', 6] }),
     A('dd', 'Double-doubles', 'dd', { g: 'Milestones', rate: 1, syn: ['double doubles', 'double-doubles', 'double double'] }),
     A('td', 'Triple-doubles', 'td', { g: 'Milestones', rate: 1, syn: ['triple doubles', 'triple-doubles', 'triple double'] }),
@@ -340,6 +347,14 @@ var PB = (function () {
     if (lg === 'nba') {
       tl.forEach(r => { r.bpts = 0; r.spts = 0; r.fg2m = r.fgm - r.tpm; r.fg2a = r.fga - r.tpa; });
       pl.forEach(r => { const t = byGT.get(key(r.g, r.t)); if (t) t[r.st ? 'spts' : 'bpts'] += r.pts; });
+      // each player row carries his team's (and the opponent's) totals for that game, for usage and other rate stats
+      const tmin = new Map(); pl.forEach(r => { const k = key(r.g, r.t); tmin.set(k, (tmin.get(k) || 0) + (r.min || 0)); });
+      pl.forEach(r => {
+        const t = byGT.get(key(r.g, r.t)), o = byGT.get(key(r.g, r.o)) || {};
+        if (!t) { ['tmin', 'tfga', 'tfta', 'ttov', 'tfgm', 'treb', 'toreb', 'tdreb', 'oreb_o', 'odreb', 'ooreb'].forEach(f => r[f] = 0); return; }
+        r.tmin = Math.max(tmin.get(key(r.g, r.t)) || 0, 240); r.tfga = t.fga; r.tfta = t.fta; r.ttov = t.tov; r.tfgm = t.fgm;
+        r.treb = t.reb; r.toreb = t.oreb; r.tdreb = t.dreb; r.oreb_o = o.reb || 0; r.odreb = o.dreb || 0; r.ooreb = o.oreb || 0;
+      });
     }
     const fields = Object.keys(tl[0]).filter(f => !['g', 't', 'o', 'h', 'r'].includes(f));
     tl.forEach(r => {
@@ -360,7 +375,7 @@ var PB = (function () {
     L.playerRows.forEach(a => a.sort((x, y) => x.g - y.g));
     if (lg === 'nba') slotStarters(L, pl);
     L.vsRows = new Map(); pl.forEach(r => { const k = key(r.g, r.o); if (!L.vsRows.has(k)) L.vsRows.set(k, []); L.vsRows.get(k).push(r); });
-    L.playerFields = Object.keys(pl[0]).filter(f => !['g', 'p', 't', 'o', 'h', 'r', 'st', 'role', 'dr', 'pp', 'dn', 's'].includes(f));
+    L.playerFields = Object.keys(pl[0]).filter(f => !['g', 'p', 't', 'o', 'h', 'r', 'st', 'role', 'dr', 'pp', 'dn', 's', 'slot'].includes(f));
     L.pidIndex = new Map(D.pids.map((id, i) => [String(id), i]));
     L.pids = D.pids.map(String);
     L.teamIndex = new Map(L.teams.map((t, i) => [t.a.toLowerCase(), i]));

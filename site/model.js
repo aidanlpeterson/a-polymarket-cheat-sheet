@@ -343,7 +343,26 @@
        mu     base adjusted for the matchup (defense vs his position, his form)
      backtest.js learns, per stat, the blend weights (non-negative, summing to 1) on the first half of the season and
      keeps the blend only for stats where it lowers test log loss on the second half (calibration.json -> ens). */
-  PB.ESTIMATORS = ['base', 'flat', 'l10', 'rate', 'prior', 'mu'];
+  PB.ESTIMATORS = ['base', 'flat', 'l10', 'rate', 'prior', 'mu', 'usg'];
+  /* usage shift: when rotation teammates are out (or may be, weighted by their chance of playing), the plays they use
+     (shots, free-throw trips, turnovers) go to the players left, in proportion to the plays each already uses.
+     The factor applies to scoring stats, and to the scoring part of combos. NBA only. */
+  const SHOT = new Set(['pts', 'fga', 'fgm', 'tpm', 'tpa', 'ftm', 'fta', 'fg2m', 'fg2a']), COMBO = new Set(['pra', 'pr', 'pa', 'fp']);
+  PB.usageFactor = function (L, pi, absentW) {
+    if (L.lg !== 'nba') return 1;
+    const p = L.players[pi], ti = p.t, recent = new Set(L.teamRows[ti].slice(-10).map(r => r.g));
+    const plays = i => { const rs = L.playerRows[i].filter(r => r.t === ti); return rs.length ? rs.reduce((a, r) => a + (r.fga || 0) + 0.44 * (r.fta || 0) + (r.tov || 0), 0) / rs.length : 0; };
+    let freed = 0, keep = 0;
+    L.players.forEach((q, j) => {
+      if (q.t !== ti) return;
+      const inRotation = L.playerRows[j].filter(r => recent.has(r.g)).length >= Math.min(5, recent.size / 2);
+      if (!inRotation && j !== pi) return;
+      const a = j === pi ? 0 : Math.max(0, Math.min(1, absentW(j))), u = plays(j);
+      freed += a * u; keep += (1 - a) * u;
+    });
+    return keep > 0 ? 1 + freed / keep : 1;
+  };
+  const shotShare = PB.shotShare = (f, rows) => SHOT.has(f) ? 1 : COMBO.has(f) ? (s => s.f > 0 ? s.p / s.f : 0)(rows.reduce((a, r) => ({ p: a.p + (r.pts || 0), f: a.f + (f === 'pra' ? r.pts + r.reb + r.ast : f === 'pr' ? r.pts + r.reb : f === 'pa' ? r.pts + r.ast : r.fp || 0) }), { p: 0, f: 0 })) : 0;
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   PB.estimatorsFrom = function (s, cfg, ex) {
     const xs = s.xs, n = xs.length; if (!n) return null;
@@ -359,14 +378,16 @@
     }
     const prior = s.prior != null ? s.prior : base;
     const mu = base * (1 + ((ex && ex.mb) || 0));
-    return { base, flat, l10, rate, prior, mu };
+    const usg = base * (1 + (((ex && ex.uf) || 1) - 1) * ((ex && ex.ush) || 0));
+    return { base, flat, l10, rate, prior, mu, usg };
   };
   PB.SNAPF = { nba: 'min', nfl: 'osn' };
   PB.estimators = function (L, pi, game, s, cfg) {
     const rows = L.playerRows[pi], mf = PB.SNAPF[L.lg];
     const mins = rows.map(r => r[mf] || 0);
     const m = PB.matchupStats(L).includes(s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
-    return PB.estimatorsFrom(s, cfg, { mins, mb: m ? m.boost : 0 });
+    const uf = PB.usageFactor(L, pi, j => 1 - PB.playChance(L, j));
+    return PB.estimatorsFrom(s, cfg, { mins, mb: m ? m.boost : 0, uf, ush: shotShare(s.f, rows) });
   };
   PB.ensAdopted = (L, f) => !!(L.cal && L.cal.ens && L.cal.ens.adopt && L.cal.ens.adopt.includes(f) && L.cal.ens.w && L.cal.ens.w[f]);
   PB.ensMu = (w, E) => PB.ESTIMATORS.reduce((a, k, i) => a + (w[i] || 0) * (E[k] != null ? E[k] : E.base), 0);

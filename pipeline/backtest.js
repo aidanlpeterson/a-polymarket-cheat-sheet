@@ -105,8 +105,9 @@ function run(lg) {
         else { a.scrim = (a.ryds || 0) + (a.recyds || 0); a.tds = (a.rtd || 0) + (a.rectd || 0); a.kpts = 3 * (a.fgm || 0) + (a.xpm || 0); }
         const muUse = new Set(PB.matchupStats(L));
         const minsH = L.playerRows[pi].map(r => r[PB.SNAPF[lg]] || 0);
+        const uf = PB.usageFactor(L, pi, j => absent.has(j) ? 1 : 0);   // who actually sat stands in for the injury report
         pr.stats.forEach(s => { const { D, steps, ...ing } = s; const m = muUse.has(s.f) ? PB.matchupFor(L, pi, game, s.f) : null;
-          recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, mb: m ? m.boost : 0, mins: minsH, mflag: m ? m.flag : null, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
+          recs.push({ day, f: s.f, s: ing, mates: gt.adj && gt.adj[s.f] ? gt.adj[s.f].f : 1, mb: m ? m.boost : 0, mins: minsH, uf, ush: PB.shotShare(s.f, L.playerRows[pi]), mflag: m ? m.flag : null, actual: a[s.f] || 0, hist: L.playerRows[pi].map(r => r[s.f] || 0), base: s.seasonAvg }); });
       });
     });
   });
@@ -170,7 +171,7 @@ function run(lg) {
     return w.map(v => +v.toFixed(4));
   };
   const withW = (set, w) => set.map(r => r.E && r.E[0] > 0 ? Object.assign({}, r, { mates: r.mates * dot(r.E, w) / r.E[0] }) : r);
-  Object.values(byStat).forEach(rs => rs.forEach(r => { const E = PB.estimatorsFrom(r.s, bestCfg, { mins: r.mins, mb: r.mb }); r.E = E ? PB.ESTIMATORS.map(k => E[k] != null && isFinite(E[k]) ? E[k] : E.base) : null; }));
+  Object.values(byStat).forEach(rs => rs.forEach(r => { const E = PB.estimatorsFrom(r.s, bestCfg, { mins: r.mins, mb: r.mb, uf: r.uf, ush: r.ush }); r.E = E ? PB.ESTIMATORS.map(k => E[k] != null && isFinite(E[k]) ? E[k] : E.base) : null; }));
   out.ens = { adopt: [], w: {}, stats: {}, estimators: PB.ESTIMATORS };
   // matchup flags on this season's walk-forward (a report; the matchup estimate competes inside the blend)
   out.matchup = { adopt: [], stats: {} };

@@ -455,6 +455,13 @@
       table('plist', [{ k: 'name', l: 'Player' }, { k: 'team', l: 'Team' }, { k: 'pos', l: 'Pos' }, { k: 'g', l: 'Games', n: 1 }].concat(keys.map(k => ({ k, l: L.stat.player.get(k).label, n: 1 }))), rows, { empty: 'No players match. Clear the name or pick another team.' });
   }
 
+  // usage, true shooting and assist % from his box scores (NBA)
+  function advLine(L, rows) {
+    if (L.lg !== 'nba' || !rows.length) return '';
+    const S = PB.sumRows(rows, L.playerFields), val = id => { const st = L.stat.player.get(id); return st ? PB.statValue(st, S, rows.length, 'pg') : null; };
+    const parts = [['usg', 'Usage rate'], ['ts', 'True shooting'], ['astp', 'Assist %'], ['trbp', 'Rebound %']].map(([id, l]) => { const v = val(id); return v == null ? null : '<span><b>' + v.toFixed(1) + '%</b> ' + l.toLowerCase() + '</span>'; }).filter(Boolean);
+    return parts.length ? '<p class="small adv">' + parts.join('') + '</p>' : '';
+  }
   async function renderPlayer(L, pi) {
     if (pi == null) { view.innerHTML = '<section><h1 class="mast s">Not found</h1><p class="lede">That player isn’t in the ' + L.C.name + ' data. <a href="#' + L.lg + '-players">Search players</a>.</p></section>'; return; }
     const p = L.players[pi], rows = L.playerRows[pi];
@@ -468,7 +475,7 @@
     const logIds = spIds.slice(0, L.lg === 'nba' ? 10 : 8);
     const logRows = rows.slice().reverse().map(r => { const g = L.games[r.g]; const o = { dn: r.dn, _dn: fmtDate(g.d), opp: L.teams[r.o].a, _opp: (r.h ? 'vs ' : 'at ') + teamLink(L, r.o, L.teams[r.o].a) }; logIds.forEach(f => { o[f] = r[f] || 0; o['_' + f] = String(Math.round((r[f] || 0) * 10) / 10); }); return o; });
     view.innerHTML = '<section><p class="crumb">Player profile · ' + teamLink(L, p.t) + '</p><h1 class="mast s">' + (first ? esc(first) + '<br>' : '') + esc(last) + '</h1>' +
-      '<p class="lede">' + esc([posOf(L, pi), p.j ? '#' + p.j : '', ht, p.wt ? p.wt + ' lb' : '', p.exp ? p.exp + (p.exp === 1 ? ' year' : ' years') + ' in the league' : ''].filter(Boolean).join(', ')) + '. ' + rows.length + ' games this season.</p></section>' +
+      '<p class="lede">' + esc([posOf(L, pi), p.j ? '#' + p.j : '', ht, p.wt ? p.wt + ' lb' : '', p.exp ? p.exp + (p.exp === 1 ? ' year' : ' years') + ' in the league' : ''].filter(Boolean).join(', ')) + '. ' + rows.length + ' games this season.</p>' + advLine(L, rows) + '</section>' +
       '<section id="projsec" class="inv">' + (next ? '<p class="loading histmsg">Loading career game logs</p>' : '<h2>Next game</h2><p class="lede">No upcoming game on the schedule file.</p>') + '</section>' +
       '<section id="musec"></section><section id="ahead" class="inv"></section>' +
       '<section><h2>Splits</h2>' + table('psp', [{ k: 'split', l: 'Split', ns: 1 }, { k: 'g', l: 'Games', n: 1 }].concat(spIds.map(f => ({ k: f, l: L.stat.player.get(f).label, n: 1 }))), spRows) + '</section>' +
@@ -938,7 +945,7 @@
 
   /* ---------- ACCURACY ---------- */
   /* ---------- Accuracy page: the model blend and the learning system ---------- */
-  const EST_NAME = { base: 'Recent form', flat: 'Season average', l10: 'Last 10', rate: 'Rate × minutes', prior: 'Last season', mu: 'Matchup' };
+  const EST_NAME = { base: 'Recent form', flat: 'Season average', l10: 'Last 10', rate: 'Rate × minutes', prior: 'Last season', mu: 'Matchup', usg: 'Usage shift' };
   const sbar = w => '<span class="sbar">' + w.map((v, i) => v >= 0.005 ? '<i class="e' + i + '" style="width:' + (v * 100).toFixed(1) + '%" title="' + esc(EST_NAME[PB.ESTIMATORS[i]] + ' ' + Math.round(v * 100) + '%') + '"></i>' : '').join('') + '</span>';
   function ensSection(L) {
     const E = L.cal && L.cal.ens; if (!E || !E.stats) return '';
@@ -949,7 +956,7 @@
       return row(esc(L.stat.player.get(f).label), e.adopt ? 'Blend' : '<small>original</small>', det);
     });
     const legend = '<div class="legend">' + est.map((k, i) => '<span><i class="sw e' + i + '"></i>' + EST_NAME[k] + (k === 'rate' ? (L.lg === 'nba' ? ' (per minute)' : ' (per snap)') : '') + '</span>').join('') + '</div>';
-    return '<section><h2>The models</h2><p class="lede">Six different estimates of every player’s average: recent form, the plain season average, his last 10, his production rate times his recent ' + (L.lg === 'nba' ? 'minutes' : 'snaps') + ', last season, and the matchup. For each stat the test learns how much to trust each one.</p>' +
+    return '<section><h2>The models</h2><p class="lede">Seven different estimates of every player’s average: recent form, the plain season average, his last 10, his production rate times his recent ' + (L.lg === 'nba' ? 'minutes' : 'snaps') + ', last season, the matchup, and the usage shift (when teammates sit, their shots go to whoever is left, in proportion to the plays each already uses). For each stat the test learns how much to trust each one.</p>' +
       '<p class="small">A blend replaces the original model for a stat only if, on at least 2 of 3 splits of the season, it predicted unseen games better, passed at least as many accuracy checks and didn’t lose skill. ' + E.adopt.length + ' of ' + Object.keys(E.stats).length + ' stats earned it. Weights are refit every day.</p>' + legend + toc(rows, 'm') + '</section>';
   }
   const mean2 = a => a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
