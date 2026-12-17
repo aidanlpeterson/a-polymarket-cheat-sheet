@@ -99,3 +99,12 @@ replaces the fixed blend at 400+ graded props), and the strength of matchup flag
 Learners fit on raw probabilities (the ledger stores raw values whenever a correction was applied), so corrections never feed on
 themselves. Output `site/data/learning.json`; the Accuracy page shows each learner's progress, and where the model is strongest and
 weakest once there are 200+ live calls in a stat.
+
+## Official NBA injury report
+
+`pipeline/nba_official_injuries.py` (each refresh, after `injuries.py`) reads the newest official NBA injury report published
+today (ak-static.cms.nba.com, PDF, every 30 minutes; parsed with `pdftotext -layout`). For every player it lists, the league's
+designation replaces ESPN's (Out, Doubtful, Questionable, Probable; Available clears him). Players it doesn't list keep ESPN's
+status, so a parsing miss can't mark an injured player healthy. Rows that match no player are long-term absentees with no games
+this season. `injuries.json` → `nba.official` records which report was used. stats.nba.com and cdn.nba.com refuse cloud servers,
+so play-by-play and tracking data aren't available from the scheduled environment.

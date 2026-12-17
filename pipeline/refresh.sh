@@ -9,6 +9,8 @@ RAW=${1:-/tmp/pb-raw}
 python3 -I "$ROOT/pipeline/espn_nba.py" "$RAW"
 python3 -I "$ROOT/pipeline/build.py" "$RAW" "$ROOT/site/data"
 python3 -I "$ROOT/pipeline/injuries.py" "$RAW" "$ROOT/site/data"
+# the NBA's official injury report (every 30 minutes) overrides ESPN for the players it lists
+python3 -I "$ROOT/pipeline/nba_official_injuries.py" "$ROOT/site/data" || echo "official injury report step failed; keeping ESPN's"
 # the accuracy test takes a few minutes; rerun it when it is more than 20 hours old
 CAL="$ROOT/site/data/calibration.json"
 if [ ! -f "$CAL" ] || [ $(( $(date +%s) - $(stat -c %Y "$CAL") )) -gt 72000 ]; then
