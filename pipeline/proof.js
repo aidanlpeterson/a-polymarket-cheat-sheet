@@ -28,7 +28,7 @@ const lines = new Map();
 const LF = path.join(CACHE, 'nba_lines.csv');
 if (fs.existsSync(LF)) {
   const rows = fs.readFileSync(LF, 'utf8').trim().split('\n'), hd = rows[0].split(','), ix = k => hd.indexOf(k);
-  rows.slice(1).map(l => l.split(',')).forEach(c => { const sp = parseFloat(c[ix('spread_home')]), tot = parseFloat(c[ix('total')]); lines.set(c[ix('game_date')] + '|' + c[ix('team_id')], { sp: isFinite(sp) ? sp : null, tot: isFinite(tot) ? tot : null, mlh: +c[ix('ml_home')] || null, mla: +c[ix('ml_away')] || null }); });
+  rows.slice(1).map(l => l.split(',')).forEach(c => { const sp = parseFloat(c[ix('spread_home')]), tot = parseFloat(c[ix('total')]); lines.set(c[ix('game_date')] + '|' + c[ix('team_id')], { gid: c[ix('game_id')], sp: isFinite(sp) ? sp : null, tot: isFinite(tot) ? tot : null, mlh: +c[ix('ml_home')] || null, mla: +c[ix('ml_away')] || null }); });
 }
 function truncate(day) {
   const keep = new Set(D.games.map((g, i) => g.d < day ? i : -1).filter(i => i >= 0));
@@ -68,6 +68,9 @@ days.forEach(day => {
     const rowsG = D.pl.r.filter(r => r[gi_] === gix), played = new Set(rowsG.map(r => r[pi_]));
     const absent = new Set(L.players.map((q, i) => i).filter(i => (L.players[i].t === g.h || L.players[i].t === g.a) && !played.has(i)));
     const mkG = mk && mk[key];
+    // DraftKings player-prop lines (closing and opening) from ESPN, when cached for this game
+    const dkF = ln.gid ? path.join(CACHE, 'espn_props', ln.gid + '.json') : null;
+    const dk = dkF && fs.existsSync(dkF) ? JSON.parse(fs.readFileSync(dkF)) : null;
     const e = { k: key, h: hA, a: aA, line: { sp: ln.sp, tot: ln.tot, mlh: ln.mlh, mla: ln.mla }, model: { margin: r1(O.margin), total: r1(O.total), win: r3(O.win) }, final: { hs: g.hs, as: g.as }, poly: mkG ? 1 : 0, players: [] };
     rowsG.forEach(raw => {
       const row = {}; plF.forEach((f, i) => row[f] = raw[i]);
@@ -76,9 +79,12 @@ days.forEach(day => {
       const o = PB.playerOutlook(L, H, pi, game, STATS, { inj: false, absent });
       if (!o.pr) return;
       const s = {};
+      const dkP = dk && dk[String(L.pids[pi])];
       o.pr.stats.forEach(x => {
-        const act = val(row, x.f), cl = centralLine(mkG, p.n, x.f);
-        s[x.f] = [r1(x.proj), act, r1(x.seasonAvg), r1(x.last5)].concat(cl ? [cl.l, r3(cl.mid), r3(x.pOver(cl.l))] : []);
+        const act = val(row, x.f), cl = centralLine(mkG, p.n, x.f), d = dkP && dkP[x.f];
+        // [projection, actual, season avg, last 5, Polymarket line, its mid, our P(over) there, DK close, our P(over) at close, DK open, our P(over) at open]
+        s[x.f] = [r1(x.proj), act, r1(x.seasonAvg), r1(x.last5), cl ? cl.l : null, cl ? r3(cl.mid) : null, cl ? r3(x.pOver(cl.l)) : null,
+          d ? d[0] : null, d ? r3(x.pOver(d[0])) : null, d ? d[1] : null, d ? r3(x.pOver(d[1])) : null];
       });
       e.players.push({ p: String(L.pids[pi]), n: p.n, tm: T[p.t].a, min: Math.round(row.min), st: row.st ? 1 : 0, s });
     });
@@ -98,11 +104,22 @@ const S = {};
 STATS.forEach(f => {
   const xs = all.flatMap(d => d.games.flatMap(g => g.players.map(p => p.s[f]).filter(Boolean)));
   const ae = i => mean(xs.map(x => Math.abs(x[i] - x[1])));
-  const withL = xs.filter(x => x.length > 4);
+  const withL = xs.filter(x => x[4] != null);
+  // DraftKings closing lines: does our side win? (pushes left out) and who is closer, our projection or the line?
+  const dk = xs.filter(x => x[7] != null && x[1] !== x[7]);
+  const side = (x, li, pi) => x[pi] >= 0.5 ? x[1] > x[li] : x[1] < x[li];
+  const conf = dk.filter(x => Math.abs(x[8] - 0.5) >= 0.1);
+  // line movement: when DraftKings moved the line between open and close, did it move toward our side at the open?
+  const moved = xs.filter(x => x[7] != null && x[9] != null && x[7] !== x[9]);
+  const toward = moved.filter(x => (x[10] >= 0.5) === (x[7] > x[9]));
+  const dkStats = { n: dk.length, hit: dk.filter(x => side(x, 7, 8)).length, confN: conf.length, confHit: conf.filter(x => side(x, 7, 8)).length,
+    overShare: dk.length ? r3(dk.filter(x => x[1] > x[7]).length / dk.length) : null,
+    maeLine: r3(mean(dk.map(x => Math.abs(x[7] - x[1])))), maeProj: r3(mean(dk.map(x => Math.abs(x[0] - x[1])))),
+    moved: moved.length, toward: toward.length };
   const call = withL.map(x => { const over = x[6] >= 0.5, hit = over ? x[1] > x[4] : x[1] < x[4]; return { hit, conf: Math.abs(x[6] - 0.5), gap: Math.abs(x[6] - x[5]), agree: (x[6] >= 0.5) === (x[5] >= 0.5) }; });
   const big = call.filter(c => c.gap >= 0.1);
   S[f] = { n: xs.length, mae: r3(ae(0)), maeSeason: r3(ae(2)), maeLast5: r3(ae(3)), bias: r3(mean(xs.map(x => x[0] - x[1]))),
-    lines: { n: withL.length, hit: call.filter(c => c.hit).length, bigN: big.length, bigHit: big.filter(c => c.hit).length, mktHit: withL.filter(x => (x[5] >= 0.5 ? x[1] > x[4] : x[1] < x[4])).length } };
+    lines: { n: withL.length, hit: call.filter(c => c.hit).length, bigN: big.length, bigHit: big.filter(c => c.hit).length, mktHit: withL.filter(x => (x[5] >= 0.5 ? x[1] > x[4] : x[1] < x[4])).length }, dk: dkStats };
 });
 const G = all.flatMap(d => d.games.map(g => Object.assign({ d: d.day }, g))).filter(g => g.final.hs != null);
 const margin = g => g.final.hs - g.final.as, tot = g => g.final.hs + g.final.as;
@@ -119,3 +136,4 @@ fs.writeFileSync(path.join(PDIR, 'index.json'), JSON.stringify(summary));
 console.log('proof: days', files.length, 'games', G.length, '| winners', summary.game.winners.w + '/' + summary.game.winners.n, 'market', summary.game.marketWinners.w + '/' + summary.game.marketWinners.n,
   '| ATS', summary.game.ats.w + '-' + summary.game.ats.l, '| totals', summary.game.totals.w + '-' + summary.game.totals.l,
   '| pts MAE', S.pts.mae, 'vs season avg', S.pts.maeSeason, '| prop lines', S.pts.lines.n + S.reb.lines.n + S.ast.lines.n);
+Object.entries(S).forEach(([f, x]) => console.log('  DK', f.padEnd(4), 'n', x.dk.n, 'our side', x.dk.n ? (x.dk.hit / x.dk.n * 100).toFixed(1) + '%' : '-', '| confident', x.dk.confN, x.dk.confN ? (x.dk.confHit / x.dk.confN * 100).toFixed(1) + '%' : '-', '| miss line', x.dk.maeLine, 'proj', x.dk.maeProj, '| line moved toward us', x.dk.moved ? (x.dk.toward / x.dk.moved * 100).toFixed(1) + '% of ' + x.dk.moved : '-', '| overs', x.dk.overShare));

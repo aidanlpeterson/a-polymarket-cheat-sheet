@@ -21,6 +21,8 @@ if [ ! -f "$CAL" ] || [ $(( $(date +%s) - $(stat -c %Y "$CAL") )) -gt 72000 ]; t
   tail -n 40 /tmp/backtest-nba.log /tmp/backtest-nfl.log
   node "$ROOT/pipeline/backtest.js" "$ROOT/site" "$RAW" --merge
   python3 -I "$ROOT/pipeline/lines_nba.py" "$RAW" "$ROOT/pipeline/cache/nba_lines.csv"
+  # DraftKings player-prop lines for newly finished games (ESPN odds service), for the Proof page
+  python3 -I "$ROOT/pipeline/espn_props.py" "$ROOT/pipeline/cache" || echo "ESPN prop lines step failed"
   node "$ROOT/pipeline/value_test.js" "$ROOT/site" "$RAW" "$ROOT/pipeline/cache"
 fi
 # learn from every graded live prediction, prop and matchup flag (before today's predictions are made)

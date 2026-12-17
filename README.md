@@ -122,3 +122,8 @@ replay is close to, not exactly, what the site would have shown; the Record page
 Usage rate, assist %, rebound % and turnover % are computed from box scores (Basketball-Reference definitions); the blend has a
 seventh estimate, the usage shift: when rotation teammates sit, their plays go to the players left in proportion to the plays each
 uses.
+
+DraftKings player-prop lines for every finished game come from ESPN's odds service (`pipeline/espn_props.py`, cached per game in
+`pipeline/cache/espn_props/`: closing and opening line per player and stat). ESPN doesn't label which side is over or under, so the
+Proof page treats both as −110 (break-even 52.4%), reports our side's record at the closing line, who was closer (our projection or
+the line), and how often DraftKings moved its line toward the side we would have taken.

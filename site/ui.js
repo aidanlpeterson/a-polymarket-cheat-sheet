@@ -839,6 +839,19 @@
   const PROOF_STATS = [['pts', 'Points'], ['reb', 'Rebounds'], ['ast', 'Assists'], ['pra', 'Pts + Reb + Ast'], ['tpm', '3-pointers made'], ['pr', 'Pts + Reb'], ['pa', 'Pts + Ast'], ['ra', 'Reb + Ast'], ['stl', 'Steals'], ['blk', 'Blocks']];
   const rec = x => x.w + '–' + x.l + (x.p ? '–' + x.p : '');
   const winPct = x => x.w + x.l ? x.w / (x.w + x.l) : null;
+  function dkSection(st) {
+    const rowsDK = PROOF_STATS.filter(([f]) => st[f] && st[f].dk && st[f].dk.n);
+    if (!rowsDK.length) return '';
+    const sum = k => rowsDK.reduce((a, [f]) => a + st[f].dk[k], 0);
+    const n = sum('n'), h = sum('hit'), cn = sum('confN'), ch = sum('confHit'), mv = sum('moved'), tw = sum('toward');
+    const rows = rowsDK.map(([f, lab]) => { const d = st[f].dk; return row(esc(lab), PC(d.hit / d.n) + '<small>' + d.hit.toLocaleString() + ' of ' + d.n.toLocaleString() + '</small>',
+      '<span>Our side at the DraftKings closing line won ' + P(d.hit / d.n) + '; when our chance was 60%+ either way: ' + (d.confN ? d.confHit + ' of ' + d.confN + ' (' + P(d.confHit / d.confN) + ')' : 'none') + '</span>' +
+      '<span>Average miss: the line ' + d.maeLine.toFixed(2) + ', our projection ' + d.maeProj.toFixed(2) + (d.maeProj < d.maeLine ? ' (ours closer)' : ' (the line closer)') + '</span>' +
+      (['stl', 'blk', 'tpm'].includes(f) ? '<span>Mostly 0.5 and 1.5 lines, where the under is often priced well beyond −110: this record likely overstates the edge</span>' : '') +
+      '<span class="gbar"><i style="--w:' + (d.hit / d.n * 100).toFixed(1) + '%"></i><em style="left:52.4%"></em></span>'); });
+    return '<section class="inv"><h2>Player props<br>vs DraftKings</h2><p class="lede">Every player prop DraftKings offered this season, through ESPN: our side at the closing line won ' + h.toLocaleString() + ' of ' + n.toLocaleString() + ' (' + P(h / n) + '). To profit at the usual −110 you need 52.4% (the mark).' + (cn ? ' When our chance was 60% or more either way: ' + ch.toLocaleString() + ' of ' + cn.toLocaleString() + ' (' + P(ch / cn) + ').' : '') + '</p>' +
+      '<p class="small">How to read it: points and the points combos sit at a coin flip, no edge. Rebounds, assists and threes clear 52.4% over thousands of props, the first sign of a real edge, but steals, blocks and threes are mostly 0.5 and 1.5 lines whose prices are often far from −110 (ESPN doesn’t label which of each pair is the over and which the under, so both are treated as −110). DraftKings’ line is still closer to the final number than our projection for most stats. Pushes are left out; props on players who sat are voided, so only players who played count. Line movement isn’t shown: in a replay the model already knows who sat, which is most of what moves a line, so it would flatter us.</p>' + toc(rows, 'm') + '</section>';
+  }
   async function renderProof(L) {
     if (L.lg !== 'nba') { view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="lede">The season replay covers the NBA, where Polymarket lists player props. Switch to NBA above.</p></section>'; return; }
     view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="loading">Loading the season replay</p></section>';
@@ -863,6 +876,7 @@
     view.innerHTML = '<section><h1 class="mast">Proof</h1><p class="lede">Can it actually predict? Every NBA game this season (' + X.games + ' so far) re-run using only the games played before it, and set against the betting lines that existed before tip-off.</p>' +
       '<p class="small">Each projection uses only earlier games, and the players who sat stand in for that day’s injury report. The model’s overall settings (how much recent games count, the blend weights) were tuned on this season, so this is close to, not exactly, what the site would have shown. The <a href="#nba-record">Record</a> page has the predictions actually locked before tip-off. Closing lines: DraftKings, through ESPN. Player-prop lines: Polymarket, from Dec 16 (no earlier prop lines exist in the site’s sources).</p></section>' +
       '<section class="inv"><h2>Against<br>the lines</h2>' + toc(gameRows, 'm') + '</section>' +
+      dkSection(st) +
       '<section><h2>Player props<br>vs Polymarket</h2>' + (pn ? '<p class="lede">At Polymarket’s most central line before tip-off, our side won ' + ph + ' of ' + pn + ' (' + P(ph / pn) + '); Polymarket’s favored side won ' + pmh + ' (' + P(pmh / pn) + '). Where we disagreed by 10+ points: ' + pbh + ' of ' + pbn + '.</p><p class="small">Only players who played. The bar is our side’s win rate; the mark is Polymarket’s favored side. Small samples so far: Polymarket lines only go back to Dec 16.</p>' + toc(propRows, 'm') : '<p class="lede">No Polymarket prop lines in the replay yet.</p>') + '</section>' +
       '<section class="inv"><h2>Every stat</h2><p class="small">Average miss of our projection against his season average and his last-5 average going into the game, each using only earlier games. “Better” is how much smaller our miss is than the season average’s. Bias: positive means we projected too high.</p>' +
       table('pfstats', [{ k: 'stat', l: 'Stat', ns: 1 }, { k: 'n', l: 'Projections', n: 1 }, { k: 'mae', l: 'Our miss', n: 1 }, { k: 'ms', l: 'Season avg', n: 1 }, { k: 'm5', l: 'Last 5', n: 1 }, { k: 'gain', l: 'Better', n: 1 }, { k: 'bias', l: 'Bias', n: 1 }], statRows) + '</section>' +
@@ -878,9 +892,10 @@
     if (!doc || document.getElementById('pfday')?.value !== day) return;
     const cell = (x, f) => {
       if (!x) return '<td class="n">–</td>';
-      const [proj, act, , , line, mid, pov] = x;
+      const [proj, act] = x, dkL = x[7], polyL = x[4];
+      const line = dkL != null ? dkL : polyL, pov = dkL != null ? x[8] : x[6], src = dkL != null ? '' : ' PM';
       let cls = '', ln = '';
-      if (line != null) { const over = pov >= 0.5, won = over ? act > line : act < line; cls = won ? ' t-g1' : ' t-r1'; ln = '<small>' + (over ? 'o' : 'u') + line + '</small>'; }
+      if (line != null) { const over = pov >= 0.5, push = act === line, won = over ? act > line : act < line; cls = push ? '' : won ? ' t-g1' : ' t-r1'; ln = '<small>' + (over ? 'o' : 'u') + line + src + '</small>'; }
       return '<td class="n pf' + cls + '"><b>' + fmt1(act) + '</b><small>proj ' + fmt1(proj) + '</small>' + ln + '</td>';
     };
     const cols = ['pts', 'reb', 'ast', 'pra', 'tpm'];
@@ -895,7 +910,7 @@
       const tb = '<div class="tw"><table class="pft"><thead><tr><th>Player</th><th class="n">Min</th>' + cols.map(f => '<th class="n">' + esc(({ pts: 'Pts', reb: 'Reb', ast: 'Ast', pra: 'P+R+A', tpm: '3PM' })[f]) + '</th>').join('') + '</tr></thead><tbody>' +
         ps.map(p => '<tr><td>' + esc(p.n) + ' <small class="tm">' + esc(p.tm) + '</small></td><td class="n">' + p.min + '</td>' + cols.map(f => cell(p.s[f], f)).join('') + '</tr>').join('') + '</tbody></table></div>';
       return '<div class="pfg">' + head + '<button type="button" class="pfbtn" data-pfgame="' + i + '" aria-expanded="' + (i === 0) + '">Players</button><div id="pf-' + i + '"' + (i === 0 ? '' : ' hidden') + '>' + tb + '</div></div>';
-    }).join('') + '<p class="small">Each cell: what he finished with, our projection, and Polymarket’s line where there was one (o = we had the over, u = the under). Green: our side won; red: it lost.</p>';
+    }).join('') + '<p class="small">Each cell: what he finished with, our projection, and the DraftKings closing line (or Polymarket’s, marked PM, where DraftKings had none), with o if our side was the over and u if the under. Green: our side won; red: it lost.</p>';
   }
   /* ---------- RECORD: predictions against outcomes ---------- */
   async function loadLedger() {
