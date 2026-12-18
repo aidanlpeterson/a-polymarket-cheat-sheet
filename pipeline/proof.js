@@ -52,11 +52,12 @@ const days = [...new Set(D.games.map(g => g.d))].sort();
 let added = 0;
 days.forEach(day => {
   const file = path.join(PDIR, 'nba-' + day + '.json');
-  if (fs.existsSync(file)) return;
   const D2 = truncate(day);
   const counts = {}; D2.tl.r.forEach(r => counts[r[1]] = (counts[r[1]] || 0) + 1);
   const todays = D.games.map((g, i) => [g, i]).filter(([g]) => g.d === day && (counts[g.h] || 0) >= 5 && (counts[g.a] || 0) >= 5);
   if (!todays.length) return;
+  // keep a finished day; redo it if more of its games have finished since it was written
+  if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file)).games.length >= todays.length) return;
   const L = PB.prepare(D2); L.cal = cal.nba; if (MM) { L.mm = MM.nba; L.mmMeta = MM; }
   const mk = marketsFor(day);
   const out = { day, made: new Date().toISOString(), games: [] };
