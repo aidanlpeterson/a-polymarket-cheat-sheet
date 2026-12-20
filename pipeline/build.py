@@ -88,7 +88,9 @@ def build_nba():
                       "hs": num(r.team_score), "as": num(r.opponent_team_score), "hq": hl, "aq": al,
                       "hr": rest(r.team_id, r.game_date), "ar": rest(r.opponent_team_id, r.game_date)})
     asof0 = max(x["d"] for x in games)
-    fut = sc[(sc.status_type_completed != True) & (sc.game_date > asof0)].sort_values(["game_date", "game_date_time"])
+    # games not played yet: later days, plus today's games that have not finished (a day's late games stay listed after its early ones end)
+    done = set(g.game_id.astype(str))
+    fut = sc[(sc.status_type_completed != True) & (sc.game_date >= asof0) & ~sc.game_id.astype(str).isin(done)].sort_values(["game_date", "game_date_time"])
     days = sorted(fut.game_date.unique())[:7]
     upcoming = [{"d": r.game_date, "t": pd.Timestamp(r.game_date_time).tz_convert("UTC").strftime("%Y-%m-%dT%H:%MZ"), "h": tix[r.home_id], "a": tix[r.away_id],
                  "hr": rest(r.home_id, r.game_date), "ar": rest(r.away_id, r.game_date)} for r in fut[fut.game_date.isin(days)].itertuples()]
